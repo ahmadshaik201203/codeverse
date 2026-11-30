@@ -17,7 +17,7 @@ import { usePrefersReducedMotion } from '@/lib/usePrefersReducedMotion';
 const WatchDemo = lazy(() => import('./WatchDemo'));
 
 const META = [
-  { value: '18+', label: 'Industry domains' },
+  { value: '16', label: 'Industry domains' },
   { value: '6-step', label: 'Verified method' },
   { value: 'AI', label: 'Mentor & reviewer' },
   { value: '0', label: 'Fake placeholders' },

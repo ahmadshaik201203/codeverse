@@ -63,9 +63,11 @@ const UserSchema = new Schema<IUser>(
       index: true,
     },
     avatarUrl: { type: String, default: '' },
-    college: { type: String, trim: true, default: 'Engineering College' },
-    department: { type: String, trim: true, default: 'Computer Science' },
-    year: { type: String, trim: true, default: '1st Year' },
+    // Deliberately empty: these are the learner's answers to supply, not facts
+    // the platform may invent on their behalf. Screens show "Not provided".
+    college: { type: String, trim: true, default: '' },
+    department: { type: String, trim: true, default: '' },
+    year: { type: String, trim: true, default: '' },
     preferredLanguage: { type: String, required: true, default: 'English' },
     onboarded: { type: Boolean, default: false },
     careerGoal: { type: String, default: '' },

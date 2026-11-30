@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { GoogleAuthProvider, signInWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+} from 'firebase/auth';
 import { getFirebaseAuth } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
 import { AuthShell } from '@/components/auth/AuthShell';
@@ -58,20 +63,47 @@ const describeGoogleError = (code: string | undefined): string => {
   }
 };
 
+/**
+ * Password-reset errors. "No account" is deliberately not distinguished from
+ * success: the page must not become an account-existence oracle.
+ */
+const describeResetError = (code: string | undefined): string => {
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Enter a valid email address, then choose “Forgot password?” again.';
+    case 'auth/too-many-requests':
+      return 'Too many reset requests. Wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Cannot reach Firebase. Check your connection and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Password reset by email is not enabled for this project.';
+    default:
+      return '';
+  }
+};
+
 export default function LoginPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, authError } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
 
   // Already signed in (or the session was restored): go to the dashboard.
   useEffect(() => {
     if (user) router.replace('/dashboard');
   }, [user, router]);
+
+  // Keep the form busy until provisioning has either succeeded (user set, which
+  // redirects) or failed (authError). This prevents a brief "signed in" flash.
+  useEffect(() => {
+    if (loading && (user || authError)) setLoading(false);
+  }, [loading, user, authError]);
 
   const handleGoogleSignIn = async () => {
     setError('');
@@ -83,12 +115,42 @@ export default function LoginPage() {
       // reusing the last one.
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(getFirebaseAuth(), provider);
-      router.replace('/dashboard');
+      // Navigation happens once the provider has provisioned the account.
     } catch (err: unknown) {
       const message = describeGoogleError((err as { code?: string }).code);
       setError(message);
-    } finally {
       setGoogleLoading(false);
+    }
+  };
+
+  /**
+   * Sends Firebase's own reset email. It works for email/password accounts;
+   * Google-only accounts have no CodeVerse password to reset, so the notice
+   * says which method applies instead of pretending a reset happened.
+   */
+  const handleForgotPassword = async () => {
+    setError('');
+    setResetNotice('');
+
+    const address = email.trim();
+    if (!address) {
+      setError('Enter the email address you signed up with, then choose “Forgot password?”.');
+      return;
+    }
+
+    setResetLoading(true);
+
+    try {
+      await sendPasswordResetEmail(getFirebaseAuth(), address);
+      setResetNotice(
+        `If an email/password account exists for ${address}, a reset link is on its way. Google sign-ins do not have a CodeVerse password to reset.`
+      );
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code;
+      const message = describeResetError(code);
+      setError(message || 'Could not send the reset email. Please try again.');
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -105,11 +167,11 @@ export default function LoginPage() {
 
     try {
       await signInWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
-      router.replace('/dashboard');
+      // Stay in the loading state: the auth provider provisions the CodeVerse
+      // account and then either redirects or reports an error.
     } catch (err: unknown) {
       const code = (err as { code?: string }).code;
       setError(describeSignInError(code));
-    } finally {
       setLoading(false);
     }
   };
@@ -138,9 +200,12 @@ export default function LoginPage() {
         onPasswordChange={setPassword}
         onSubmit={handleSubmit}
         onGoogleSignIn={handleGoogleSignIn}
+        onForgotPassword={handleForgotPassword}
         loading={loading}
         googleLoading={googleLoading}
-        error={error}
+        resetLoading={resetLoading}
+        error={error || authError}
+        notice={resetNotice}
       />
     </AuthShell>
   );

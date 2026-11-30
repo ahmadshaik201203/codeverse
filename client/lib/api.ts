@@ -91,6 +91,22 @@ export const apiUrl = (endpoint: string): string => {
   return `${getApiBaseUrl()}${path}`;
 };
 
+export interface FirebaseSession {
+  user: Record<string, unknown>;
+  isNewUser: boolean;
+}
+
+/**
+ * Establishes the CodeVerse account for a Firebase sign-in. The server verifies
+ * the ID token itself, provisions a minimal student account when necessary and
+ * returns the stored user. It is safe to call on every sign-in.
+ */
+export const createFirebaseSession = async (idToken: string): Promise<FirebaseSession> =>
+  apiFetch<FirebaseSession>('/auth/session', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  });
+
 export interface ApiErrorBody {
   error?: { code?: string; message?: string; details?: unknown };
   message?: string;

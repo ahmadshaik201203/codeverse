@@ -1,5 +1,13 @@
 import { Router } from 'express';
-import { register, login, getMe, onboard, googleAuth } from '../controllers/auth.controller';
+import {
+  register,
+  login,
+  getMe,
+  onboard,
+  googleAuth,
+  firebaseSession,
+  updateProfile,
+} from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
 import { validateBody } from '../middleware/validate';
@@ -84,7 +92,22 @@ router.post(
   googleAuth
 );
 
+/** Establishes the app-side session for a Firebase sign-in (provisions if new). */
+router.post(
+  '/session',
+  authIpLimiter,
+  providerLimiter,
+  validateBody({
+    idToken: { type: 'string', required: true, min: 20, max: 4096 },
+  }),
+  firebaseSession
+);
+
 router.get('/me', authenticate, getMe);
+
+/** Self-service profile edits. Validation lives in the controller so an empty
+ *  string can clear a field back to "not provided". */
+router.patch('/me', authenticate, updateProfile);
 
 router.post(
   '/onboard',

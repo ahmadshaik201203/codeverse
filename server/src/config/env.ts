@@ -41,6 +41,15 @@ const readOptional = (name: string, fallback = ''): string => {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : fallback;
 };
 
+const readBool = (name: string, fallback: boolean): boolean => {
+  const raw = readOptional(name, '').toLowerCase();
+  if (!raw) return fallback;
+  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  problems.push(`${name} must be a boolean (true/false).`);
+  return fallback;
+};
+
 const readInt = (name: string, fallback: number, min = 1): number => {
   const raw = readOptional(name, '');
   if (!raw) return fallback;
@@ -110,6 +119,12 @@ export const env = {
   port: readPort('PORT', 5000),
 
   mongoUri: readRequired('MONGODB_URI'),
+  /**
+   * Development-only escape hatch. When true, an unreachable primary connects to
+   * a local mongod instead of failing. Off by default so the application never
+   * changes databases on its own, and impossible to enable in production.
+   */
+  allowLocalFallback: !isProduction && readBool('ALLOW_LOCAL_FALLBACK', false),
   jwtSecret: readRequired('JWT_SECRET', 32),
   jwtExpiresIn: readOptional('JWT_EXPIRES_IN', '7d'),
 
@@ -134,6 +149,16 @@ export const env = {
   authRateLimitMaxAttempts: readInt('AUTH_RATE_LIMIT_MAX_ATTEMPTS', 5),
   aiRateLimitPerHour: readInt('AI_RATE_LIMIT_PER_HOUR', 20),
   aiRateLimitPerDay: readInt('AI_RATE_LIMIT_PER_DAY', 200),
+
+  /**
+   * Optional tokens for the public developer APIs CodeVerse proxies. Every one
+   * of those APIs works anonymously; a token only raises its quota, so the
+   * absence of a value is never an error. They are server-side secrets.
+   */
+  githubToken: readOptional('GITHUB_TOKEN', ''),
+  stackExchangeKey: readOptional('STACKEXCHANGE_KEY', ''),
+  externalApiTimeoutMs: readInt('EXTERNAL_API_TIMEOUT_MS', 8000, 500),
+  integrationsRateLimitPerHour: readInt('INTEGRATIONS_RATE_LIMIT_PER_HOUR', 60),
 } as const;
 
 /**

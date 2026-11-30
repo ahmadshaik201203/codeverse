@@ -6,6 +6,7 @@ import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { checkPasswordStrength } from '../utils/securityUtils';
 import { verifyFirebaseIdToken } from '../services/firebaseIdToken';
+import { resolveFirebaseAccount, logProvisioning } from '../services/firebaseAccount';
 
 const generateToken = (user: IUser): string => {
   return jwt.sign(
@@ -137,46 +138,51 @@ export const googleAuth = async (
       );
     }
 
-    const authProvider = isPhone ? 'phone' : 'google';
-    let user = await User.findOne({ email: derivedEmail });
+    // One provisioning path for every Firebase provider. A phone number is
+    // verified by Firebase and its synthetic email is generated here, so it can
+    // safely be treated as a verified identity.
+    const account = await resolveFirebaseAccount({
+      ...verified,
+      email: derivedEmail,
+      emailVerified: isPhone ? true : verified.emailVerified,
+    });
 
-    if (user) {
-      let modified = false;
-
-      if (!user.firebaseUid) {
-        user.firebaseUid = verified.uid;
-        modified = true;
-      }
-      if (!user.avatarUrl && verified.photoUrl) {
-        user.avatarUrl = verified.photoUrl;
-        modified = true;
-      }
-      if (!user.fullName && verified.displayName) {
-        user.fullName = verified.displayName;
-        modified = true;
-      }
-
-      if (modified) await user.save();
-    } else {
-      user = await User.create({
-        fullName: verified.displayName || derivedEmail.split('@')[0],
-        email: derivedEmail,
-        authProvider,
-        firebaseUid: verified.uid,
-        avatarUrl: verified.photoUrl || '',
-        college: 'Engineering College',
-        department: 'Computer Science',
-        year: '1st Year',
-        preferredLanguage: 'English',
-        onboarded: false,
-      });
-    }
+    if (account.created) logProvisioning(account, verified.signInProvider);
 
     res.json({
       message: 'Authentication successful',
-      token: generateToken(user),
-      user: publicUser(user),
-      isNewUser: !user.onboarded,
+      token: generateToken(account.user),
+      user: publicUser(account.user),
+      isNewUser: account.created,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Establishes the CodeVerse side of a Firebase session: verifies the ID token,
+ * provisions a minimal account when needed, and returns the stored user.
+ *
+ * The client calls this before treating a sign-in as successful, so a
+ * provisioning failure never looks like a logged-in session.
+ */
+export const firebaseSession = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { idToken } = req.body as { idToken: string };
+    const verified = await verifyFirebaseIdToken(idToken);
+    const account = await resolveFirebaseAccount(verified);
+
+    if (account.created) logProvisioning(account, verified.signInProvider);
+
+    res.json({
+      message: 'Authentication successful',
+      user: publicUser(account.user),
+      isNewUser: account.created,
     });
   } catch (error) {
     next(error);
@@ -196,6 +202,123 @@ export const getMe = async (req: AuthRequest, res: Response, next: NextFunction)
     }
 
     res.json({ user });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** Academic years a learner may pick. An empty string means "not provided". */
+const PROFILE_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year', 'Postgraduate'] as const;
+
+const PROFILE_TEXT_LIMITS = {
+  fullName: { min: 2, max: 120 },
+  college: { min: 0, max: 160 },
+  department: { min: 0, max: 120 },
+  year: { min: 0, max: 20 },
+  bio: { min: 0, max: 600 },
+} as const;
+
+const PROFILE_URL_FIELDS = ['githubUrl', 'linkedinUrl', 'portfolioWebsite'] as const;
+const PROFILE_URL_MAX = 300;
+
+const isHttpUrl = (value: string): boolean => {
+  if (value === '') return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * PATCH /api/auth/me — edits the signed-in learner's own profile.
+ *
+ * Only the allowlisted presentation fields can change. `$set` is built from that
+ * allowlist, so role, XP, badges, email, `firebaseUid` and ownership fields can
+ * never be written here, and the query is scoped to the authenticated user.
+ * An empty string is a real value: it clears a field back to "not provided".
+ */
+export const updateProfile = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user?.id) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const patch: Record<string, string> = {};
+
+    for (const [field, limits] of Object.entries(PROFILE_TEXT_LIMITS)) {
+      const raw = body[field];
+      if (raw === undefined) continue;
+
+      if (typeof raw !== 'string') {
+        throw new AppError(422, 'VALIDATION_ERROR', `${field} must be text.`);
+      }
+
+      const value = raw.trim();
+
+      if (field === 'year' && value !== '' && !PROFILE_YEARS.includes(value as never)) {
+        throw new AppError(
+          422,
+          'VALIDATION_ERROR',
+          `year must be empty or one of: ${PROFILE_YEARS.join(', ')}.`
+        );
+      }
+
+      if (value.length < limits.min || value.length > limits.max) {
+        throw new AppError(
+          422,
+          'VALIDATION_ERROR',
+          `${field} must be between ${limits.min} and ${limits.max} characters.`
+        );
+      }
+
+      patch[field] = value;
+    }
+
+    for (const field of PROFILE_URL_FIELDS) {
+      const raw = body[field];
+      if (raw === undefined) continue;
+
+      if (typeof raw !== 'string') {
+        throw new AppError(422, 'VALIDATION_ERROR', `${field} must be text.`);
+      }
+
+      const value = raw.trim();
+
+      if (value.length > PROFILE_URL_MAX) {
+        throw new AppError(422, 'VALIDATION_ERROR', `${field} must be at most ${PROFILE_URL_MAX} characters.`);
+      }
+
+      if (!isHttpUrl(value)) {
+        throw new AppError(422, 'VALIDATION_ERROR', `${field} must be an http(s) URL.`);
+      }
+
+      patch[field] = value;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'No editable profile fields were supplied.');
+    }
+
+    const updated = await User.findByIdAndUpdate(
+      req.user.id,
+      { $set: patch },
+      { new: true, runValidators: true }
+    )
+      .select('-password')
+      .exec();
+
+    if (!updated) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found.');
+    }
+
+    res.json({ message: 'Profile updated', user: publicUser(updated) });
   } catch (error) {
     next(error);
   }

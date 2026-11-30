@@ -4,6 +4,7 @@ import { env } from '../config/env';
 import { User } from '../models/User';
 import { AppError } from './error';
 import { verifyFirebaseIdToken } from '../services/firebaseIdToken';
+import { resolveFirebaseAccount, logProvisioning } from '../services/firebaseAccount';
 
 export type UserRole = 'student' | 'faculty' | 'admin';
 
@@ -35,13 +36,13 @@ const unauthorized = (res: Response, requestId: string, code: string, message: s
 };
 
 /**
- * Resolves a verified Firebase identity to an existing CodeVerse account.
+ * Resolves a verified Firebase identity to a CodeVerse account.
  *
- * Deliberately read-only: it never creates a MongoDB user. Matching rules are
- * conservative — a verified uid always matches, while an email only matches a
- * Firebase account whose email Firebase has verified (for example Google), so
- * an unverified email/password registration cannot claim someone else's
- * account. The role always comes from the database record.
+ * The identity itself always comes from the verified token. Account selection
+ * and creation live in `resolveFirebaseAccount`, which prefers the Firebase UID,
+ * links by email only when the claim is verified, refuses ambiguous ownership,
+ * and never writes a role from the request. The role attached here is advisory;
+ * `requireRole` re-reads it from the database.
  */
 const authenticateFirebaseToken = async (
   idToken: string,
@@ -51,32 +52,14 @@ const authenticateFirebaseToken = async (
 ): Promise<void> => {
   try {
     const verified = await verifyFirebaseIdToken(idToken);
+    const account = await resolveFirebaseAccount(verified);
 
-    const matches: Array<Record<string, unknown>> = [{ firebaseUid: verified.uid }];
-    if (verified.email && verified.emailVerified) {
-      matches.push({ email: verified.email });
-    }
-
-    const user = await User.findOne({ $or: matches }).select('_id email role firebaseUid');
-
-    if (!user) {
-      res.status(403).json({
-        error: {
-          code: 'ACCOUNT_NOT_PROVISIONED',
-          message:
-            'Your Firebase account is verified, but no CodeVerse profile is linked to it. ' +
-            'This API needs a provisioned account before it can serve data.',
-        },
-        requestId: req.id,
-      });
-      return;
-    }
+    if (account.created) logProvisioning(account, verified.signInProvider);
 
     req.user = {
-      id: String(user._id),
-      email: typeof user.email === 'string' ? user.email : '',
-      // Role is advisory here only; requireRole re-reads it from the database.
-      role: normalizeRole((user as { role?: unknown }).role),
+      id: String(account.user._id),
+      email: typeof account.user.email === 'string' ? account.user.email : '',
+      role: normalizeRole((account.user as { role?: unknown }).role),
     };
 
     next();

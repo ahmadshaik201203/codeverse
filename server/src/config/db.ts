@@ -11,13 +11,17 @@ const STATUS_MAP: Record<number, DbStatus> = {
   3: 'disconnecting',
 };
 
-/** Local dev stand-in when the configured cluster is unreachable. */
+/**
+ * Local dev stand-in, used ONLY when ALLOW_LOCAL_FALLBACK=true.
+ * Switching databases must always be a deliberate, logged decision: an
+ * unreachable Atlas cluster must never look like a healthy server.
+ */
 const DEV_FALLBACK_URI = 'mongodb://127.0.0.1:27017/codeverse';
 
 /**
  * Connects to MongoDB. Throws on failure so the entrypoint can exit instead of
- * serving requests with no database. In development an unreachable primary
- * (offline laptop, dead DNS) falls back to a local mongod instead of failing.
+ * serving requests with no database. The local fallback is opt-in through
+ * ALLOW_LOCAL_FALLBACK and is refused entirely in production.
  */
 export const connectDB = async (): Promise<void> => {
   try {
@@ -36,17 +40,21 @@ export const connectDB = async (): Promise<void> => {
   try {
     await mongoose.connect(env.mongoUri, options);
   } catch (error) {
-    if (env.isProduction) throw error;
+    if (!env.allowLocalFallback) throw error;
 
     console.warn(
       `[Database] Primary connection failed (${(error as Error).message}). ` +
-        `Falling back to local ${DEV_FALLBACK_URI}`
+        `ALLOW_LOCAL_FALLBACK is set, so this development process is using local ` +
+        `${DEV_FALLBACK_URI} instead of the configured database.`
     );
     await mongoose.connect(DEV_FALLBACK_URI, options);
   }
 
-  console.log('[Database] MongoDB connection established.');
+  console.log(`[Database] MongoDB connection established (database "${getDbName()}").`);
 };
+
+/** Name of the database this process is actually attached to. */
+export const getDbName = (): string => mongoose.connection.db?.databaseName ?? 'unknown';
 
 export const getDbStatus = (): DbStatus => STATUS_MAP[mongoose.connection.readyState] ?? 'unknown';
 

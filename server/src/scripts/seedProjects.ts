@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import dns from 'dns';
 import { Project } from '../models/Project';
+import { Domain } from '../models/Domain';
 
 dotenv.config();
 
@@ -110,15 +111,88 @@ const projectSeedData = [
   },
 ];
 
+const REQUIRED_FIELDS = [
+  'title',
+  'slug',
+  'domainSlug',
+  'category',
+  'difficulty',
+  'description',
+  'problemStatement',
+  'estimatedTime',
+] as const;
+const VALID_DIFFICULTY = ['Beginner', 'Intermediate', 'Advanced'];
+
+/** Rejects incomplete or duplicate rows before anything reaches the database. */
+const validateSeed = (): void => {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+
+  for (const project of projectSeedData) {
+    const label = project.slug || '(missing slug)';
+    for (const field of REQUIRED_FIELDS) {
+      const value = (project as Record<string, unknown>)[field];
+      if (typeof value !== 'string' || value.trim() === '') {
+        problems.push(`${label}: missing required field "${field}"`);
+      }
+    }
+    if (!VALID_DIFFICULTY.includes(project.difficulty)) {
+      problems.push(`${label}: invalid difficulty "${project.difficulty}"`);
+    }
+    if (seen.has(project.slug)) problems.push(`${label}: duplicate slug in seed data`);
+    seen.add(project.slug);
+  }
+
+  if (problems.length > 0) {
+    console.error('[Seed Project] Validation failed:');
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+};
+
 const seed = async () => {
+  const dryRun = process.argv.includes('--dry-run');
+  validateSeed();
+
   const connStr = process.env.MONGODB_URI || 'mongodb://localhost:27017/codeverse';
   await mongoose.connect(connStr);
-  console.log('[Seed] Connected for Projects');
+
+  const dbName = mongoose.connection.db?.databaseName ?? 'unknown';
+  const isAtlas = /mongodb\.net$/i.test(mongoose.connection.host ?? '');
+  console.log(`[Seed Project] Connected: database "${dbName}" (${isAtlas ? 'Atlas' : 'non-Atlas host'})`);
+
+  const beforeProjects = await Project.countDocuments();
+  const beforeDomains = await Domain.countDocuments();
+  console.log(`[Seed Project] Before: projects=${beforeProjects}, domains=${beforeDomains}`);
+
+  // Relationship check: every project must point at an existing domain slug.
+  const knownDomains = new Set(await Domain.distinct('slug'));
+  const orphans = projectSeedData.filter((project) => !knownDomains.has(project.domainSlug));
+  if (orphans.length > 0) {
+    console.warn(
+      `[Seed Project] WARNING: ${orphans.length} seeded project(s) reference a missing domain:`
+    );
+    for (const orphan of orphans) {
+      console.warn(`  - ${orphan.slug} -> domainSlug "${orphan.domainSlug}" does not exist`);
+    }
+    console.warn(
+      '[Seed Project] These rows are written as-is (source data is authoritative); they will not appear under that domain page.'
+    );
+  } else {
+    console.log('[Seed Project] All domainSlug references resolve to a seeded domain.');
+  }
+
+  if (dryRun) {
+    console.log(`[Seed Project] DRY RUN: would upsert ${projectSeedData.length} projects, nothing written.`);
+    await mongoose.disconnect();
+    return;
+  }
 
   let added = 0;
   let updated = 0;
 
   for (const proj of projectSeedData) {
+    // Upsert by slug: re-running never duplicates and never changes an _id.
     const result = await Project.updateOne(
       { slug: proj.slug },
       { $set: proj },
@@ -128,11 +202,15 @@ const seed = async () => {
     else updated++;
   }
 
+  const afterProjects = await Project.countDocuments();
+  console.log(`[Seed Project] After: projects=${afterProjects}, domains=${await Domain.countDocuments()}`);
   console.log(`[Seed Project] Done: +${added} new, ~${updated} updated out of ${projectSeedData.length}`);
+
+  await mongoose.disconnect();
   process.exit(0);
 };
 
 seed().catch((e) => {
-  console.error(e);
+  console.error('[Seed Project] Failed:', e);
   process.exit(1);
 });

@@ -45,7 +45,12 @@ const nextConfig = {
     const cache = [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }];
     return [
       { source: '/:path*', headers: securityHeaders },
-      { source: '/_next/static/:path*', headers: cache },
+      // Production output is content-hashed, so an immutable header can never
+      // pin the wrong file. Development chunks are rebuilt on every edit but
+      // keep stable, unhashed URLs: an immutable header there makes the browser
+      // reuse an outdated bundle indefinitely, which breaks hydration (and can
+      // run superseded page code) after any change.
+      ...(isDev ? [] : [{ source: '/_next/static/:path*', headers: cache }]),
       { source: '/backgrounds/:path*', headers: cache },
     ];
   },

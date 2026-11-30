@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { cn } from '@/lib/cn';
 
-const categories = ['All', 'AI', 'Data', 'Development'];
+const categories = ['All', 'AI', 'Data', 'Development', 'Infrastructure'];
 
 export default function DomainsListingPage() {
   const [domains, setDomains] = useState<DomainData[]>([]);

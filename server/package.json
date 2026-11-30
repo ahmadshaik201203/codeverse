@@ -8,7 +8,11 @@
     "start": "node dist/index.js",
     "dev": "nodemon --watch src --exec ts-node src/index.ts",
     "test": "node --require ts-node/register --test src/__tests__/*.test.ts",
-    "test:gemini": "node --require ts-node/register --test src/__tests__/phase-b.gemini.live.ts"
+    "test:gemini": "node --require ts-node/register --test src/__tests__/phase-b.gemini.live.ts",
+    "seed:domains": "ts-node src/scripts/seedDomains.ts",
+    "seed:projects": "ts-node src/scripts/seedProjects.ts",
+    "seed:resources": "ts-node src/scripts/seedResources.ts",
+    "validate:resources": "ts-node src/scripts/validateResources.ts"
   },
   "keywords": [],
   "author": "",

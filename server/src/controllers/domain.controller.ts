@@ -8,7 +8,10 @@ export const getAllDomains = async (req: Request, res: Response) => {
     if (category) {
       filter.category = category;
     }
-    const domains = await Domain.find(filter).sort({ name: 1 });
+    const domains = await Domain.find(filter)
+      .select('name slug description category icon skills technologies difficulty careerRoles -_id')
+      .sort({ name: 1 })
+      .lean();
     res.json({ domains });
   } catch (error) {
     console.error('[Get Domains Error]', error);
@@ -19,7 +22,9 @@ export const getAllDomains = async (req: Request, res: Response) => {
 export const getDomainBySlug = async (req: Request, res: Response): Promise<any> => {
   try {
     const slug = req.params.slug as string;
-    const domain = await Domain.findOne({ slug: slug.toLowerCase() });
+    const domain = await Domain.findOne({ slug: slug.toLowerCase() })
+      .select('name slug description category icon skills technologies difficulty careerRoles -_id')
+      .lean();
     if (!domain) {
       return res.status(404).json({ message: 'Domain not found' });
     }

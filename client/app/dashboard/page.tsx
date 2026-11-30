@@ -39,6 +39,14 @@ interface Stats {
   skills: Array<{ name: string; score: number }>;
 }
 
+interface ActivityItem {
+  id: string;
+  label: string;
+  amount: number;
+  subject: string;
+  createdAt: string;
+}
+
 interface ProjectSummary {
   _id: string;
   title: string;
@@ -53,6 +61,7 @@ export default function DashboardPage() {
 
   const [stats, setStats] = useState<Stats | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -60,9 +69,10 @@ export default function DashboardPage() {
     setLoading(true);
     setError('');
 
-    const [statsResult, projectsResult] = await Promise.allSettled([
+    const [statsResult, projectsResult, activityResult] = await Promise.allSettled([
       apiFetch<{ stats: Stats }>('/gamification/stats'),
       apiFetch<{ projects: ProjectSummary[] }>('/projects?sort=recommended'),
+      apiFetch<{ activity: ActivityItem[] }>('/gamification/activity'),
     ]);
 
     if (statsResult.status === 'fulfilled') {
@@ -78,6 +88,12 @@ export default function DashboardPage() {
       setProjects(projectsResult.value.projects ?? []);
     } else {
       setProjects([]);
+    }
+
+    if (activityResult.status === 'fulfilled') {
+      setActivity(activityResult.value.activity ?? []);
+    } else {
+      setActivity([]);
     }
 
     setLoading(false);
@@ -313,11 +329,41 @@ export default function DashboardPage() {
             Recent activity
           </h2>
           <div className="mt-5">
-            <EmptyState
-              title="No activity recorded yet"
-              description="Verified tasks and XP awards appear here as soon as they happen."
-              className="py-10"
-            />
+            {loading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map((row) => (
+                  <div key={row} className="h-10 animate-pulse rounded bg-ink/[0.06]" />
+                ))}
+              </div>
+            ) : activity.length > 0 ? (
+              <ul className="divide-y divide-ink/10">
+                {activity.map((item) => (
+                  <li key={item.id} className="flex items-center justify-between gap-4 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] text-ink-soft">{item.label}</p>
+                      {item.subject ? (
+                        <p className="truncate text-[11.5px] text-ink-faint">{item.subject}</p>
+                      ) : null}
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="font-mono text-[11px] text-forest">+{item.amount} XP</span>
+                      <p className="font-mono text-[10px] text-ink-faint">
+                        {new Date(item.createdAt).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                title="No activity recorded yet"
+                description="Completing a roadmap task or passing a verified submission is recorded here."
+                className="py-10"
+              />
+            )}
           </div>
         </Card>
       </div>

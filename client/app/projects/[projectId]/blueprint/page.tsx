@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { cn } from '@/lib/cn';
 import { apiFetch, ApiError } from '@/lib/api';
+import { completeRoadmapTask, fetchRoadmap } from '@/lib/progress';
 
 interface BlueprintStep {
   phase: string;
@@ -85,6 +86,9 @@ export default function ProjectBlueprintPage() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
   const [completedTasks, setCompletedTasks] = useState<{ [key: string]: boolean }>({});
+  const [taskNotice, setTaskNotice] = useState('');
+  const [taskError, setTaskError] = useState('');
+  const [pendingTask, setPendingTask] = useState<string | null>(null);
   const [savedMeta, setSavedMeta] = useState<{ saved: boolean; model?: string; generatedAt?: string } | null>(
     null
   );
@@ -143,6 +147,21 @@ export default function ProjectBlueprintPage() {
           generatedAt: response.generatedAt,
         });
         setCompletedTasks({});
+
+        // Completion lives in MongoDB, not in this component. Hydrate it so a
+        // reload (or another device) shows the same ticks.
+        try {
+          const saved = await fetchRoadmap(projectId);
+          const savedTasks: { [key: string]: boolean } = {};
+          saved.roadmap.forEach((phase) =>
+            phase.tasks.forEach((task) => {
+              if (task.completed) savedTasks[`${phase.phaseIndex}-${task.taskIndex}`] = true;
+            })
+          );
+          setCompletedTasks(savedTasks);
+        } catch {
+          // Progress hydration is non-fatal: the blueprint itself still renders.
+        }
       } catch (err: unknown) {
         setBlueprint(null);
         setError(describeError(err));
@@ -162,11 +181,39 @@ export default function ProjectBlueprintPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  const toggleTask = (taskKey: string) => {
-    setCompletedTasks((prev) => ({
-      ...prev,
-      [taskKey]: !prev[taskKey],
-    }));
+  /**
+   * Marks a roadmap task complete through the API. The server validates the task
+   * against the saved blueprint and records completion. It awards no XP: XP only
+   * comes from verified submissions.
+   */
+  const toggleTask = async (phaseIndex: number, taskIndex: number) => {
+    const taskKey = `${phaseIndex}-${taskIndex}`;
+    if (completedTasks[taskKey] || pendingTask) return;
+
+    setPendingTask(taskKey);
+    setTaskError('');
+    setTaskNotice('');
+
+    try {
+      const result = await completeRoadmapTask(projectId, phaseIndex, taskIndex);
+      setCompletedTasks((prev) => ({ ...prev, [taskKey]: true }));
+
+      if (result.duplicate) {
+        setTaskNotice('That task was already completed.');
+      } else if (result.completedProject) {
+        setTaskNotice(
+          'Project completed! “Project finisher” badge unlocked. XP comes only from verified submissions.'
+        );
+      } else {
+        setTaskNotice('Task saved. XP comes only from verified submissions.');
+      }
+    } catch (err) {
+      setTaskError(
+        err instanceof ApiError ? err.message : 'Could not save that task. Please try again.'
+      );
+    } finally {
+      setPendingTask(null);
+    }
   };
 
   const totalTasks = blueprint?.steps?.reduce((acc, step) => acc + step.tasks.length, 0) || 0;
@@ -268,6 +315,13 @@ export default function ProjectBlueprintPage() {
             <RefreshCw className={cn('h-3.5 w-3.5', regenerating && 'animate-spin')} aria-hidden="true" />
             {regenerating ? 'Regenerating…' : 'Regenerate'}
           </Button>
+          <Button
+            href={`/dashboard/roadmap?project=${project.slug || project._id}`}
+            variant="ghost"
+            size="sm"
+          >
+            Open active roadmap
+          </Button>
         </div>
 
         <Card tone="strong" className="p-6 sm:p-8">
@@ -317,6 +371,23 @@ export default function ProjectBlueprintPage() {
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
+
+            {taskNotice ? (
+              <p
+                role="status"
+                className="mt-3 rounded-control border border-forest/20 bg-forest/[0.06] px-3 py-2 text-[12px] text-forest-deep"
+              >
+                {taskNotice}
+              </p>
+            ) : null}
+            {taskError ? (
+              <p
+                role="alert"
+                className="mt-3 rounded-control border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-3 py-2 text-[12px] text-[var(--color-danger)]"
+              >
+                {taskError}
+              </p>
+            ) : null}
           </div>
         </Card>
 
@@ -379,7 +450,8 @@ export default function ProjectBlueprintPage() {
                       <li key={taskKey}>
                         <button
                           type="button"
-                          onClick={() => toggleTask(taskKey)}
+                          onClick={() => toggleTask(stepIndex, taskIndex)}
+                          disabled={isChecked || pendingTask !== null}
                           aria-pressed={isChecked}
                           className={cn(
                             'flex w-full items-start gap-3 rounded-control border p-3 text-left transition-colors duration-150',

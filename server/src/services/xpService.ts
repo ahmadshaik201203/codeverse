@@ -4,7 +4,8 @@ import { XpEvent, XpAction } from '../models/XpEvent';
 import { AppError } from '../middleware/error';
 
 /**
- * Server-owned XP amounts. The browser never supplies a number.
+ * Server-owned XP amounts. The browser never supplies a number, and only
+ * verified work is listed here — ticking a roadmap task is not an XP event.
  */
 export const XP_AWARD_TABLE: Record<XpAction, number> = {
   task_verified: 100,
@@ -43,7 +44,8 @@ export const isXpAction = (value: unknown): value is XpAction =>
 export const grantXp = async (
   userId: string,
   action: XpAction,
-  dedupeKey: string
+  dedupeKey: string,
+  subject = ''
 ): Promise<GrantResult> => {
   if (!isXpAction(action)) {
     throw new AppError(422, 'VALIDATION_ERROR', 'Unsupported XP action.');
@@ -57,7 +59,13 @@ export const grantXp = async (
 
   let inserted = false;
   try {
-    await XpEvent.create({ userId, action, amount, dedupeKey });
+    await XpEvent.create({
+      userId,
+      action,
+      amount,
+      dedupeKey,
+      subject: subject.slice(0, 160),
+    });
     inserted = true;
   } catch (error) {
     const code = (error as { code?: number })?.code;

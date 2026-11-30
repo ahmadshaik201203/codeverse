@@ -150,11 +150,18 @@ export default function PublicPortfolioPage() {
                     <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-ink-muted">
                       <span className="inline-flex items-center gap-1.5">
                         <GraduationCap className="h-4 w-4 text-ink-faint" aria-hidden="true" />
-                        {portfolio.college} ({portfolio.department})
+                        {portfolio.college || portfolio.department ? (
+                          <>
+                            {portfolio.college || 'Institution not provided'}
+                            {portfolio.department ? ` (${portfolio.department})` : ''}
+                          </>
+                        ) : (
+                          'Institution not provided'
+                        )}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="h-4 w-4 text-ink-faint" aria-hidden="true" />
-                        Class of {portfolio.year}
+                        {portfolio.year ? `Class of ${portfolio.year}` : 'Year not provided'}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <Flame className="h-4 w-4 text-ink-faint" aria-hidden="true" />

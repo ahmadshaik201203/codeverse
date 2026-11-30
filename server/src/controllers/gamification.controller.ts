@@ -4,6 +4,16 @@ import { AuthRequest } from '../middleware/auth';
 import { User } from '../models/User';
 import { AppError } from '../middleware/error';
 import { grantXp, isXpAction, XP_PER_LEVEL } from '../services/xpService';
+import { XpEvent } from '../models/XpEvent';
+
+const ACTION_LABELS: Record<string, string> = {
+  task_verified: 'Task verified',
+  code_review: 'Code review',
+  sandbox_run: 'Sandbox run',
+  blueprint_view: 'Blueprint viewed',
+  // Retired action: kept so historical ledger rows still render a real label.
+  roadmap_task: 'Roadmap task completed',
+};
 
 /**
  * Real leaderboard: no padding. A student with 0 XP is shown with 0 XP.
@@ -85,6 +95,34 @@ export const awardXp = async (
       xpEarned: result.amount,
       currentXp: result.xp,
       currentLevel: result.level,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * The learner's own XP ledger, newest first. This is the dashboard activity feed:
+ * every row is a real award that already happened server-side.
+ */
+export const getRecentActivity = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = String(req.user?.id ?? '');
+    const events = await XpEvent.find({ userId }).sort({ createdAt: -1 }).limit(15).lean();
+
+    res.json({
+      activity: events.map((event) => ({
+        id: String(event._id),
+        action: event.action,
+        label: ACTION_LABELS[event.action] ?? event.action,
+        amount: event.amount,
+        subject: event.subject ?? '',
+        createdAt: event.createdAt,
+      })),
     });
   } catch (error) {
     next(error);

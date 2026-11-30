@@ -11,10 +11,10 @@ import './signin.css';
  * "swift-liger-76" by Smit-Prajapati (Smit Prajapati), MIT License.
  * See ./signin.css for the palette adaptation notes.
  *
- * Deliberate omissions from the original, because CodeVerse has no such
- * features: the "Forgot Password ?" link (no reset route or endpoint
- * exists) and the "Learn user licence agreement" footnote (no licence
- * page exists). No dead links are rendered in their place.
+ * The original's "Forgot Password ?" link is wired to Firebase's password
+ * reset email (the only reset flow the current architecture supports); the
+ * "Learn user licence agreement" footnote is still omitted because no such
+ * page exists, and no dead link is rendered in its place.
  *
  * Authentication stays with the caller (Firebase email/password and Google):
  * this component owns only the presentation and the password-visibility toggle.
@@ -26,9 +26,12 @@ type SignInCardProps = {
   onPasswordChange: (value: string) => void;
   onSubmit: React.FormEventHandler<HTMLFormElement>;
   onGoogleSignIn: () => void;
+  onForgotPassword?: () => void;
   loading?: boolean;
   googleLoading?: boolean;
+  resetLoading?: boolean;
   error?: string;
+  notice?: string;
 };
 
 export function SignInCard({
@@ -38,9 +41,12 @@ export function SignInCard({
   onPasswordChange,
   onSubmit,
   onGoogleSignIn,
+  onForgotPassword,
   loading = false,
   googleLoading = false,
+  resetLoading = false,
   error = '',
+  notice = '',
 }: SignInCardProps) {
   const [showPassword, setShowPassword] = useState(false);
 
@@ -132,7 +138,26 @@ export function SignInCard({
         </button>
       </form>
 
-      <div className="cv-signin__social">
+              {onForgotPassword ? (
+          <div className="mt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={onForgotPassword}
+              disabled={resetLoading}
+              className="text-[12.5px] font-medium text-forest underline-offset-4 transition-colors hover:text-forest-deep hover:underline disabled:opacity-60"
+            >
+              {resetLoading ? 'Sending reset email…' : 'Forgot password?'}
+            </button>
+          </div>
+        ) : null}
+
+        {notice ? (
+          <p role="status" className="mt-2 text-[12.5px] leading-relaxed text-forest">
+            {notice}
+          </p>
+        ) : null}
+
+        <div className="cv-signin__social">
         <span className="cv-signin__social-title">Or sign in with</span>
         <div className="cv-signin__social-accounts">
           <GoogleSignInButton

@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { getLeaderboard, awardXp, getGamificationStats } from '../controllers/gamification.controller';
+import {
+  getLeaderboard,
+  awardXp,
+  getGamificationStats,
+  getRecentActivity,
+} from '../controllers/gamification.controller';
 import { authenticate, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 
@@ -8,6 +13,7 @@ const router = Router();
 // Leaderboard is only meaningful to signed-in students.
 router.get('/leaderboard', authenticate, getLeaderboard as never);
 router.get('/stats', authenticate, getGamificationStats as never);
+router.get('/activity', authenticate, getRecentActivity as never);
 
 /**
  * SEC-06: XP may not be claimed by the client. There is no server-side proof of

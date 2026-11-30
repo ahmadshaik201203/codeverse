@@ -5,9 +5,10 @@ import { authenticate } from '../middleware/auth';
 
 const router = Router();
 
-// Routes are protected to ensure only authenticated users can browse platform domains
+// The catalogue list stays behind authentication; only a single domain's
+// read-only public detail is exposed for the marketing domain pages.
 router.get('/', authenticate, getAllDomains);
-router.get('/:slug', authenticate, getDomainBySlug);
+router.get('/:slug', getDomainBySlug);
 router.get('/:slug/projects', authenticate, getProjectsByDomain);
 
 export default router;

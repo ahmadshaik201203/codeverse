@@ -20,6 +20,7 @@ import {
   MAX_SKILL_SCORE,
   VERIFIED_TASK_SKILL_POINTS,
 } from '../services/skillService';
+import { aiGateway } from '../services/aiGateway';
 
 const DEFAULT_TEST_URI = 'mongodb://127.0.0.1:27017/codeverse_phase_a_test';
 const TEST_URI = process.env.TEST_MONGODB_URI?.trim() || DEFAULT_TEST_URI;
@@ -194,6 +195,83 @@ describe('Phase A API', () => {
       assert.equal(user.email, 'phase-a@codeverse.test');
     });
 
+    it('never invents a college, department or year for a new account', async () => {
+      const user = await User.create({
+        fullName: 'No Details Supplied',
+        email: 'no-details@codeverse.test',
+      });
+
+      assert.equal(user.college, '');
+      assert.equal(user.department, '');
+      assert.equal(user.year, '');
+    });
+
+    it('lets a learner edit only their own profile fields', async () => {
+      await registerStudent('profile-a@codeverse.test');
+      await registerStudent('profile-b@codeverse.test');
+      const tokenA = await loginStudent('profile-a@codeverse.test');
+      const tokenB = await loginStudent('profile-b@codeverse.test');
+
+      const updated = await api('/api/auth/me', {
+        method: 'PATCH',
+        token: tokenA,
+        body: {
+          college: 'Real College',
+          department: '',
+          year: '3rd Year',
+          bio: 'Building things.',
+          githubUrl: 'https://github.com/example',
+        },
+      });
+
+      assert.equal(updated.status, 200);
+      const patched = updated.body.user as Record<string, string>;
+      assert.equal(patched.college, 'Real College');
+      assert.equal(patched.department, '', 'an empty string clears a field back to not provided');
+      assert.equal(patched.year, '3rd Year');
+      assert.equal(patched.bio, 'Building things.');
+      assert.equal(patched.githubUrl, 'https://github.com/example');
+      assert.equal(patched.password, undefined, 'the password hash is never returned');
+
+      // Privilege and identity fields are not part of the allowlist.
+      const escalation = await api('/api/auth/me', {
+        method: 'PATCH',
+        token: tokenA,
+        body: { role: 'admin', xp: 9999, email: 'attacker@codeverse.test' },
+      });
+      assert.equal(escalation.status, 400);
+      assert.equal(errorCode(escalation.body), 'VALIDATION_ERROR');
+
+      const stored = await User.findOne({ email: 'profile-a@codeverse.test' });
+      assert.equal(stored?.role, 'student');
+      assert.equal(stored?.xp, 0);
+      assert.equal(stored?.email, 'profile-a@codeverse.test');
+
+      // Another learner's profile is untouched and unreadable through this route.
+      const other = await api('/api/auth/me', { token: tokenB });
+      assert.equal((other.body.user as Record<string, string>).college, 'Test College');
+
+      const badUrl = await api('/api/auth/me', {
+        method: 'PATCH',
+        token: tokenA,
+        body: { githubUrl: 'javascript:alert(1)' },
+      });
+      assert.equal(badUrl.status, 422);
+
+      const badYear = await api('/api/auth/me', {
+        method: 'PATCH',
+        token: tokenA,
+        body: { year: '7th Year' },
+      });
+      assert.equal(badYear.status, 422);
+
+      const anonymous = await api('/api/auth/me', {
+        method: 'PATCH',
+        body: { bio: 'Anonymous edit' },
+      });
+      assert.equal(anonymous.status, 401);
+    });
+
     it('rejects an empty login body with a 422 validation error', async () => {
       const response = await api('/api/auth/login', { method: 'POST', body: {} });
 
@@ -339,7 +417,11 @@ describe('Phase A API', () => {
   });
 
   describe('AI blueprint without a configured provider', () => {
-    it('returns an honest 503 and never a fabricated blueprint', async () => {
+    it('returns an honest 503 and never a fabricated blueprint', async (t) => {
+      // The suite must not depend on whether a real key is present in .env: this
+      // test asserts the *not configured* branch specifically.
+      t.mock.method(aiGateway, 'isConfigured', () => false);
+
       await registerStudent();
       const token = await loginStudent();
 

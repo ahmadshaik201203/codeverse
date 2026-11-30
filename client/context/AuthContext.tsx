@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { getFirebaseAuth } from '@/lib/firebase';
-import { setAuthTokenProvider } from '@/lib/api';
+import { ApiError, createFirebaseSession, setAuthTokenProvider } from '@/lib/api';
 
 export type UserRole = 'student' | 'faculty' | 'admin';
 
@@ -28,18 +28,23 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   loading: boolean;
+  /** Set when Firebase succeeded but the CodeVerse account could not be established. */
+  authError: string;
   logout: () => Promise<void>;
   updateUser: (user: User) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const toRole = (value: unknown): UserRole | undefined =>
+  value === 'student' || value === 'faculty' || value === 'admin' ? value : undefined;
+
 /**
  * Builds the view model the existing screens expect from the Firebase account.
- * No profile fields are stored: the account only carries its email (and an
- * optional display name Firebase may return), so nothing is persisted here.
+ * Profile fields stay empty until the learner completes onboarding; nothing is
+ * invented here.
  */
-const toAppUser = (firebaseUser: FirebaseUser): User => ({
+const toAppUser = (firebaseUser: FirebaseUser, role?: UserRole): User => ({
   _id: firebaseUser.uid,
   fullName:
     firebaseUser.displayName?.trim() || firebaseUser.email?.split('@')[0] || 'Engineer',
@@ -48,15 +53,42 @@ const toAppUser = (firebaseUser: FirebaseUser): User => ({
   department: '',
   year: '',
   preferredLanguage: 'English',
-  // There is no stored profile yet, so onboarding is not part of this flow;
-  // a successful sign-in goes straight to the dashboard.
+  // The dashboard is the landing screen for every authenticated account; the
+  // onboarding flow remains reachable and is not forced by this view model.
   onboarded: true,
+  ...(role ? { role } : {}),
 });
+
+/**
+ * Turns a provisioning failure into something a person can act on. These are the
+ * cases the server reports deliberately; anything else falls back to the
+ * server's own message.
+ */
+const describeProvisioningError = (error: unknown): string => {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'EMAIL_NOT_VERIFIED':
+        return 'This email already belongs to a CodeVerse account. Verify your email with your sign-in provider, then try again.';
+      case 'ACCOUNT_EMAIL_CONFLICT':
+        return 'An account already exists for this email with a different sign-in method. Sign in the original way, or ask an administrator to resolve it.';
+      case 'AUTH_PROVIDER_NOT_CONFIGURED':
+      case 'AUTH_PROVIDER_UNAVAILABLE':
+        return 'Account setup is temporarily unavailable. Please try again shortly.';
+      case 'NETWORK_ERROR':
+        return 'Cannot reach the CodeVerse API. Check that the server is running and try again.';
+      default:
+        return error.message || 'Could not set up your CodeVerse account. Please try again.';
+    }
+  }
+
+  return 'Could not set up your CodeVerse account. Please try again.';
+};
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string>('');
 
   // Registered during render, not only in an effect: child effects run before
   // the provider's own effect, so a dashboard page that loads data on mount
@@ -86,7 +118,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (cancelled) return;
 
       if (!firebaseUser) {
-        // Drop any session left behind by the previous password flow.
+        // Drop any session left behind by the previous password flow. A
+        // provisioning error set just before this sign-out is intentionally
+        // preserved so the user can read it.
         localStorage.removeItem('token');
         setUser(null);
         setToken(null);
@@ -94,16 +128,36 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         return;
       }
 
-      setUser(toAppUser(firebaseUser));
-
       try {
         const idToken = await firebaseUser.getIdToken();
-        if (!cancelled) setToken(idToken);
-      } catch {
-        if (!cancelled) setToken(null);
-      }
 
-      if (!cancelled) setLoading(false);
+        // The API provisions (or links) the MongoDB account idempotently. A
+        // failure here must not look like a successful login.
+        const session = await createFirebaseSession(idToken);
+        if (cancelled) return;
+
+        setUser(
+          toAppUser(firebaseUser, toRole((session.user as { role?: unknown } | undefined)?.role))
+        );
+        setToken(idToken);
+        setAuthError('');
+        setLoading(false);
+      } catch (error) {
+        if (cancelled) return;
+
+        setUser(null);
+        setToken(null);
+        localStorage.removeItem('token');
+        setAuthError(describeProvisioningError(error));
+        setLoading(false);
+
+        // Keep Firebase and the application in agreement: no half-session.
+        try {
+          await signOut(getFirebaseAuth());
+        } catch {
+          // Nothing else to do; the UI already reflects the failure.
+        }
+      }
     });
 
     return () => {
@@ -119,6 +173,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.removeItem('token');
       setUser(null);
       setToken(null);
+      setAuthError('');
     }
   };
 
@@ -127,7 +182,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, token, loading, authError, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

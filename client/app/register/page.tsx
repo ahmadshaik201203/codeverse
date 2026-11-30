@@ -35,7 +35,7 @@ const describeSignUpError = (code: string | undefined): string => {
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, authError } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +46,11 @@ export default function RegisterPage() {
   useEffect(() => {
     if (user) router.replace('/dashboard');
   }, [user, router]);
+
+  // Stay busy until provisioning succeeds (redirect) or reports an error.
+  useEffect(() => {
+    if (loading && (user || authError)) setLoading(false);
+  }, [loading, user, authError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,11 +73,11 @@ export default function RegisterPage() {
 
     try {
       await createUserWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
-      router.replace('/dashboard');
+      // Stay busy: the auth provider provisions the MongoDB account and either
+      // redirects or reports a failure.
     } catch (err: unknown) {
       const code = (err as { code?: string }).code;
       setError(describeSignUpError(code));
-    } finally {
       setLoading(false);
     }
   };
@@ -93,13 +98,15 @@ export default function RegisterPage() {
         </p>
       }
     >
-      {error ? (
+      {error || authError ? (
         <div
           role="alert"
           className="mb-6 flex items-start gap-2.5 rounded-control border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-3.5 py-3"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" aria-hidden="true" />
-          <p className="text-[12.5px] leading-relaxed text-[var(--color-danger)]">{error}</p>
+          <p className="text-[12.5px] leading-relaxed text-[var(--color-danger)]">
+            {error || authError}
+          </p>
         </div>
       ) : null}
 

@@ -1,7 +1,7 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
 import { env } from './config/env';
-import { getDbStatus, isDbConnected } from './config/db';
+import { getDbName, getDbStatus, isDbConnected } from './config/db';
 import authRoutes from './routes/auth.routes';
 import domainRoutes from './routes/domain.routes';
 import projectRoutes from './routes/project.routes';
@@ -13,6 +13,9 @@ import gamificationRoutes from './routes/gamification.routes';
 import analyticsRoutes from './routes/analytics.routes';
 import communityRoutes from './routes/community.routes';
 import adminRoutes from './routes/admin.routes';
+import integrationRoutes from './routes/integration.routes';
+import progressRoutes from './routes/progress.routes';
+import resourceRoutes from './routes/resources.routes';
 import { requestId, requestLog } from './middleware/requestLog';
 import { securityHeaders } from './middleware/security';
 import { errorHandler, notFoundHandler } from './middleware/error';
@@ -63,6 +66,9 @@ export const createApp = (): Express => {
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/community', communityRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/integrations', integrationRoutes);
+  app.use('/api/progress', progressRoutes);
+  app.use('/api/resources', resourceRoutes);
 
   app.get('/api/health', (_req, res) => {
     const connected = isDbConnected();
@@ -70,6 +76,7 @@ export const createApp = (): Express => {
     res.status(connected ? 200 : 503).json({
       status: connected ? 'ok' : 'degraded',
       database: getDbStatus(),
+      databaseName: getDbName(),
       timestamp: new Date().toISOString(),
     });
   });

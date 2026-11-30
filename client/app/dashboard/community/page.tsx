@@ -1,14 +1,24 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, apiFetchRaw, ApiError } from '@/lib/api';
-import { MessageCircle, Plus, Search, ThumbsUp, X } from 'lucide-react';
+import {
+  BookOpen,
+  ExternalLink,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
 import DashboardLayout from '@/components/DashboardLayout';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Badge } from '@/components/ui/Badge';
+import { fetchDeveloperArticles, type DeveloperArticle } from '@/lib/integrations';
 
 interface Reply {
   authorName: string;
@@ -42,6 +52,9 @@ export default function CommunityPage() {
   const [replyText, setReplyText] = useState('');
   const [replying, setReplying] = useState(false);
   const [error, setError] = useState('');
+  const [articles, setArticles] = useState<DeveloperArticle[]>([]);
+  const [articlesLoading, setArticlesLoading] = useState(true);
+  const [articlesError, setArticlesError] = useState('');
 
   const fetchPosts = async (q = '') => {
     try {
@@ -61,6 +74,29 @@ export default function CommunityPage() {
   useEffect(() => {
     fetchPosts();
   }, []);
+
+  // External reading is separate from discussions: if dev.to is down the
+  // discussion list must keep working, so its state is never shared.
+  const loadArticles = useCallback(async () => {
+    setArticlesLoading(true);
+    setArticlesError('');
+
+    try {
+      const response = await fetchDeveloperArticles('webdev', 4);
+      setArticles(response.data ?? []);
+    } catch (err) {
+      setArticles([]);
+      setArticlesError(
+        err instanceof ApiError ? err.message : 'Developer reading is unavailable right now.',
+      );
+    } finally {
+      setArticlesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadArticles();
+  }, [loadArticles]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,6 +395,86 @@ export default function CommunityPage() {
             ))}
           </div>
         )}
+
+        <section aria-labelledby="developer-reading" className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2
+                id="developer-reading"
+                className="flex items-center gap-2 font-serif text-[21px] tracking-[-0.015em] text-ink"
+              >
+                <BookOpen className="h-4 w-4 text-forest" aria-hidden="true" />
+                Developer reading
+              </h2>
+              <p className="mt-1.5 text-[12.5px] text-ink-muted">
+                Recent articles from the dev.to community — not CodeVerse content.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={loadArticles}
+              disabled={articlesLoading}
+              aria-label="Refresh developer reading"
+            >
+              <RefreshCw
+                className={articlesLoading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
+                aria-hidden="true"
+              />
+              Refresh
+            </Button>
+          </div>
+
+          {articlesLoading ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[1, 2].map((row) => (
+                <div key={row} className="h-36 animate-pulse rounded-card bg-ink/[0.06]" />
+              ))}
+            </div>
+          ) : articlesError ? (
+            <div
+              role="alert"
+              className="rounded-card border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-4 py-3 text-[12.5px] text-[var(--color-danger)]"
+            >
+              {articlesError}
+            </div>
+          ) : articles.length === 0 ? (
+            <p className="rounded-card border border-dashed border-ink/15 bg-ivory-warm/45 px-4 py-6 text-center text-[12.5px] text-ink-faint">
+              No articles are available from dev.to right now.
+            </p>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2">
+              {articles.map((article) => (
+                <li key={article.id}>
+                  <Card interactive className="flex h-full flex-col p-5">
+                    <a
+                      href={article.url}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="font-serif text-[16.5px] leading-snug tracking-[-0.01em] text-ink underline-offset-4 transition-colors hover:text-forest hover:underline"
+                    >
+                      {article.title}
+                      <ExternalLink
+                        className="ml-1.5 inline h-3 w-3 align-baseline text-ink-faint"
+                        aria-hidden="true"
+                      />
+                    </a>
+                    <p className="mt-2 line-clamp-2 flex-1 text-[12.5px] leading-relaxed text-ink-muted">
+                      {article.description}
+                    </p>
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-ink/10 pt-3 text-[11.5px] text-ink-faint">
+                      <span className="truncate">{article.author || 'dev.to contributor'}</span>
+                      <span className="font-mono text-[10.5px]">
+                        {article.readingMinutes} min · {article.reactions} reactions
+                      </span>
+                    </div>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </DashboardLayout>
   );
