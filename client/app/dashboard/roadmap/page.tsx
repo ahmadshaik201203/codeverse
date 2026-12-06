@@ -169,7 +169,7 @@ function RoadmapContent() {
           </div>
         ) : null}
 
-        {entries.length === 0 ? (
+        {error ? null : entries.length === 0 ? (
           <EmptyState
             icon={Map}
             title="No active roadmap yet"

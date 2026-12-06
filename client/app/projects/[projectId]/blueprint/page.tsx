@@ -86,6 +86,9 @@ export default function ProjectBlueprintPage() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
   const [completedTasks, setCompletedTasks] = useState<{ [key: string]: boolean }>({});
+  const [progressLoaded, setProgressLoaded] = useState(false);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState('');
   const [taskNotice, setTaskNotice] = useState('');
   const [taskError, setTaskError] = useState('');
   const [pendingTask, setPendingTask] = useState<string | null>(null);
@@ -96,6 +99,32 @@ export default function ProjectBlueprintPage() {
   // React StrictMode invokes effects twice in development. Generation costs a
   // real AI call, so the first load must happen only once.
   const initialLoadFor = useRef<string | null>(null);
+
+  const loadSavedProgress = useCallback(async () => {
+    setProgressLoading(true);
+    setProgressError('');
+
+    try {
+      const saved = await fetchRoadmap(projectId);
+      const savedTasks: { [key: string]: boolean } = {};
+      saved.roadmap.forEach((phase) =>
+        phase.tasks.forEach((task) => {
+          if (task.completed) savedTasks[`${phase.phaseIndex}-${task.taskIndex}`] = true;
+        })
+      );
+      setCompletedTasks(savedTasks);
+      setProgressLoaded(true);
+    } catch (err) {
+      setProgressLoaded(false);
+      setProgressError(
+        err instanceof ApiError
+          ? err.message
+          : 'Saved roadmap progress could not be loaded. Please try again.'
+      );
+    } finally {
+      setProgressLoading(false);
+    }
+  }, [projectId]);
 
   const load = useCallback(
     async (mode: 'initial' | 'regenerate') => {
@@ -150,18 +179,7 @@ export default function ProjectBlueprintPage() {
 
         // Completion lives in MongoDB, not in this component. Hydrate it so a
         // reload (or another device) shows the same ticks.
-        try {
-          const saved = await fetchRoadmap(projectId);
-          const savedTasks: { [key: string]: boolean } = {};
-          saved.roadmap.forEach((phase) =>
-            phase.tasks.forEach((task) => {
-              if (task.completed) savedTasks[`${phase.phaseIndex}-${task.taskIndex}`] = true;
-            })
-          );
-          setCompletedTasks(savedTasks);
-        } catch {
-          // Progress hydration is non-fatal: the blueprint itself still renders.
-        }
+        await loadSavedProgress();
       } catch (err: unknown) {
         setBlueprint(null);
         setError(describeError(err));
@@ -170,7 +188,7 @@ export default function ProjectBlueprintPage() {
         setRegenerating(false);
       }
     },
-    [project, projectId]
+    [loadSavedProgress, project, projectId]
   );
 
   useEffect(() => {
@@ -197,6 +215,8 @@ export default function ProjectBlueprintPage() {
     try {
       const result = await completeRoadmapTask(projectId, phaseIndex, taskIndex);
       setCompletedTasks((prev) => ({ ...prev, [taskKey]: true }));
+      setProgressLoaded(true);
+      setProgressError('');
 
       if (result.duplicate) {
         setTaskNotice('That task was already completed.');
@@ -355,23 +375,48 @@ export default function ProjectBlueprintPage() {
                 Implementation progress
               </span>
               <span className="font-mono text-[11px] text-forest">
-                {progressPercent}% · {completedCount}/{totalTasks}
+                {progressLoaded
+                  ? `${progressPercent}% · ${completedCount}/${totalTasks}`
+                  : 'Progress unavailable'}
               </span>
             </div>
-            <div
-              role="progressbar"
-              aria-valuenow={progressPercent}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="Implementation progress"
-              className="mt-2.5 h-[5px] overflow-hidden rounded-full bg-ink/10"
-            >
+            {progressLoaded ? (
               <div
-                className="h-full rounded-full bg-forest transition-[width] duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
+                role="progressbar"
+                aria-valuenow={progressPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Implementation progress"
+                className="mt-2.5 h-[5px] overflow-hidden rounded-full bg-ink/10"
+              >
+                <div
+                  className="h-full rounded-full bg-forest transition-[width] duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            ) : null}
 
+            {progressError ? (
+              <div
+                role="alert"
+                className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-control border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-3 py-2"
+              >
+                <p className="text-[12px] text-[var(--color-danger)]">{progressError}</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void loadSavedProgress()}
+                  disabled={progressLoading}
+                >
+                  <RefreshCw
+                    className={cn('h-3.5 w-3.5', progressLoading && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                  {progressLoading ? 'Loading…' : 'Retry progress'}
+                </Button>
+              </div>
+            ) : null}
             {taskNotice ? (
               <p
                 role="status"

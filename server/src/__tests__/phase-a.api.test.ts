@@ -14,6 +14,8 @@ import type { AddressInfo } from 'node:net';
 import mongoose from 'mongoose';
 import { createApp } from '../app';
 import { User } from '../models/User';
+import { Project } from '../models/Project';
+import { CommunityPost } from '../models/CommunityPost';
 import { resetRateLimits } from '../middleware/rateLimit';
 import {
   recordVerifiedSkill,
@@ -120,6 +122,101 @@ describe('Phase A API', () => {
     if (mongoose.connection.db) {
       await mongoose.connection.db.dropDatabase();
     }
+  });
+
+  describe('project catalogue', () => {
+    it('requires an authenticated account to list or open a project', async () => {
+      await Project.create({
+        title: 'Vector Search Catalogue',
+        slug: 'vector-search-catalogue',
+        domainSlug: 'generative-ai',
+        category: 'AI',
+        difficulty: 'Advanced',
+        description: 'Build search over vector embeddings.',
+        problemStatement: 'Find relevant documents.',
+        estimatedTime: '12 hours',
+        skills: ['Embeddings'],
+        technologies: ['Python'],
+        tags: ['AI'],
+      });
+
+      assert.equal((await api('/api/projects')).status, 401);
+      assert.equal((await api('/api/projects/vector-search-catalogue')).status, 401);
+    });
+
+    it('filters the catalogue and resolves project details by slug and id', async () => {
+      const registration = await registerStudent();
+      const token = registration.body.token as string;
+      const matching = await Project.create({
+        title: 'Vector Search Catalogue',
+        slug: 'vector-search-catalogue',
+        domainSlug: 'generative-ai',
+        category: 'AI',
+        difficulty: 'Advanced',
+        description: 'Build search over vector embeddings.',
+        problemStatement: 'Find relevant documents.',
+        estimatedTime: '12 hours',
+        skills: ['Embeddings'],
+        technologies: ['Python'],
+        tags: ['AI'],
+        popularity: 80,
+      });
+      await Project.create({
+        title: 'Basic Web Portfolio',
+        slug: 'basic-web-portfolio',
+        domainSlug: 'full-stack-development',
+        category: 'Web',
+        difficulty: 'Beginner',
+        description: 'Build a simple personal portfolio.',
+        problemStatement: 'Present projects clearly.',
+        estimatedTime: '4 hours',
+        skills: ['HTML'],
+        technologies: ['HTML', 'CSS'],
+        tags: ['Web'],
+        popularity: 10,
+      });
+
+      const listing = await api(
+        '/api/projects?search=VECTOR&tag=AI&difficulty=Advanced&sort=popularity',
+        { token }
+      );
+      assert.equal(listing.status, 200);
+      assert.equal(listing.body.count, 1);
+      assert.equal(
+        ((listing.body.projects as Array<{ slug: string }>)[0]).slug,
+        'vector-search-catalogue'
+      );
+
+      const bySlug = await api('/api/projects/vector-search-catalogue', { token });
+      assert.equal(bySlug.status, 200);
+      assert.equal((bySlug.body.project as { _id: string })._id, String(matching._id));
+
+      const byId = await api(`/api/projects/${matching._id}`, { token });
+      assert.equal(byId.status, 200);
+      assert.equal((byId.body.project as { slug: string }).slug, 'vector-search-catalogue');
+    });
+
+    it('escapes search text rather than treating it as a regular expression', async () => {
+      const registration = await registerStudent();
+      const token = registration.body.token as string;
+      await Project.create({
+        title: 'Regular Search Project',
+        slug: 'regular-search-project',
+        domainSlug: 'full-stack-development',
+        category: 'Web',
+        difficulty: 'Beginner',
+        description: 'A project with searchable words.',
+        problemStatement: 'Test safe search input.',
+        estimatedTime: '4 hours',
+        skills: ['HTML'],
+        technologies: ['HTML'],
+        tags: ['Web'],
+      });
+
+      const response = await api('/api/projects?search=.*', { token });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.count, 0);
+    });
   });
 
   describe('authentication', () => {
@@ -233,6 +330,12 @@ describe('Phase A API', () => {
       assert.equal(patched.githubUrl, 'https://github.com/example');
       assert.equal(patched.password, undefined, 'the password hash is never returned');
 
+      const refreshed = await api('/api/auth/me', { token: tokenA });
+      const refreshedUser = refreshed.body.user as Record<string, string>;
+      assert.equal(refreshedUser.college, 'Real College');
+      assert.equal(refreshedUser.bio, 'Building things.');
+      assert.equal(refreshedUser.githubUrl, 'https://github.com/example');
+
       // Privilege and identity fields are not part of the allowlist.
       const escalation = await api('/api/auth/me', {
         method: 'PATCH',
@@ -277,6 +380,116 @@ describe('Phase A API', () => {
 
       assert.equal(response.status, 422);
       assert.equal(errorCode(response.body), 'VALIDATION_ERROR');
+    });
+  });
+
+  describe('community discussions', () => {
+    it('persists discussions and replies and makes upvotes idempotent', async () => {
+      await registerStudent('community@codeverse.test');
+      const token = await loginStudent('community@codeverse.test');
+
+      const created = await api('/api/community/posts', {
+        method: 'POST',
+        token,
+        body: {
+          title: 'Choosing a React state library',
+          content: 'What should I consider before choosing one for a small project?',
+          tags: ['React'],
+        },
+      });
+      assert.equal(created.status, 201);
+      const createdPost = created.body.post as { _id: string };
+
+      const reply = await api(`/api/community/posts/${createdPost._id}/replies`, {
+        method: 'POST',
+        token,
+        body: { content: 'Compare the maintenance cost and ecosystem first.' },
+      });
+      assert.equal(reply.status, 201);
+
+      const firstVote = await api(`/api/community/posts/${createdPost._id}/upvote`, {
+        method: 'POST',
+        token,
+      });
+      const repeatedVote = await api(`/api/community/posts/${createdPost._id}/upvote`, {
+        method: 'POST',
+        token,
+      });
+      assert.equal(firstVote.status, 200);
+      assert.equal(repeatedVote.body.upvotes, firstVote.body.upvotes);
+
+      const results = await api('/api/community/posts?search=state%20library');
+      assert.equal(results.status, 200);
+      const posts = results.body.posts as Array<{
+        title: string;
+        upvotes: number;
+        replies: Array<{ content: string }>;
+        upvotedBy: string[];
+      }>;
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].title, 'Choosing a React state library');
+      assert.equal(posts[0].upvotes, 1);
+      assert.equal(posts[0].replies[0].content, 'Compare the maintenance cost and ecosystem first.');
+      assert.equal(posts[0].upvotedBy.length, 1);
+      assert.equal(await CommunityPost.countDocuments({}), 1);
+    });
+  });
+
+  describe('analytics', () => {
+    it('returns only the authenticated learner’s persisted metrics and verified skills', async () => {
+      const firstRegistration = await registerStudent('analytics-a@codeverse.test');
+      const secondRegistration = await registerStudent('analytics-b@codeverse.test');
+      const project = await Project.create({
+        title: 'Analytics Test Project',
+        slug: 'analytics-test-project',
+        domainSlug: 'full-stack-development',
+        category: 'Web',
+        difficulty: 'Beginner',
+        description: 'A project used to verify analytics.',
+        problemStatement: 'Confirm personal progress is reflected.',
+        estimatedTime: '4 hours',
+        skills: ['Frontend'],
+        technologies: ['React'],
+        tags: ['Web'],
+      });
+
+      await User.updateOne(
+        { email: 'analytics-a@codeverse.test' },
+        {
+          $set: {
+            xp: 842,
+            level: 4,
+            streak: 3,
+            completedProjects: [project._id],
+            skills: [{ name: 'Frontend', score: 75 }],
+          },
+        }
+      );
+
+      const firstToken = firstRegistration.body.token as string;
+      const secondToken = secondRegistration.body.token as string;
+      const [summary, radar, otherSummary, unauthenticated] = await Promise.all([
+        api('/api/analytics/summary', { token: firstToken }),
+        api('/api/analytics/radar', { token: firstToken }),
+        api('/api/analytics/summary', { token: secondToken }),
+        api('/api/analytics/summary'),
+      ]);
+
+      assert.equal(summary.status, 200);
+      assert.deepEqual(summary.body.summary, {
+        totalXp: 842,
+        level: 4,
+        currentStreakDays: 3,
+        projectsCompleted: 1,
+        totalAvailableProjects: 1,
+        completionRate: 100,
+        weeklyActivity: [],
+        weeklyActivityAvailable: false,
+      });
+      assert.deepEqual(radar.body.skills, [{ subject: 'Frontend', score: 75, fullMark: 100 }]);
+      assert.equal((otherSummary.body.summary as { totalXp: number }).totalXp, 0);
+      assert.equal((otherSummary.body.summary as { projectsCompleted: number }).projectsCompleted, 0);
+      assert.equal(unauthenticated.status, 401);
     });
   });
 
@@ -380,6 +593,45 @@ describe('Phase A API', () => {
 
       assert.equal(response.status, 422);
       assert.equal(errorCode(response.body), 'VALIDATION_ERROR');
+    });
+  });
+
+  describe('public portfolio', () => {
+    it('publishes the matching completed project fields without exposing email', async () => {
+      await registerStudent('portfolio@codeverse.test');
+      const user = await User.findOne({ email: 'portfolio@codeverse.test' });
+      assert.ok(user?.username);
+      const project = await Project.create({
+        title: 'Public Portfolio Project',
+        slug: 'public-portfolio-project',
+        domainSlug: 'full-stack-development',
+        category: 'Web',
+        difficulty: 'Intermediate',
+        description: 'A project description that appears on the portfolio.',
+        problemStatement: 'Show verified learner work.',
+        estimatedTime: '10 Hours',
+        skills: ['React'],
+        technologies: ['React'],
+        tags: ['portfolio'],
+      });
+      user.completedProjects = [project._id];
+      await user.save();
+
+      const response = await api(`/api/portfolio/${user.username}`);
+      assert.equal(response.status, 200);
+      const portfolio = response.body.portfolio as {
+        email?: string;
+        showcaseProjects: Array<{
+          description: string;
+          estimatedTime: string;
+        }>;
+      };
+      assert.equal(portfolio.email, undefined);
+      assert.equal(
+        portfolio.showcaseProjects[0].description,
+        'A project description that appears on the portfolio.'
+      );
+      assert.equal(portfolio.showcaseProjects[0].estimatedTime, '10 Hours');
     });
   });
 

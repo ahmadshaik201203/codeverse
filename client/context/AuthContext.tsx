@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { getFirebaseAuth } from '@/lib/firebase';
-import { ApiError, createFirebaseSession, setAuthTokenProvider } from '@/lib/api';
+import { ApiError, apiFetch, createFirebaseSession, setAuthTokenProvider } from '@/lib/api';
 
 export type UserRole = 'student' | 'faculty' | 'admin';
 
@@ -36,6 +36,48 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * Per-browser record that this Firebase account was already provisioned.
+ *
+ * `POST /auth/session` is rate limited (10 attempts / 15 min / IP) because it
+ * accepts a bearer token. Calling it on every page load spent that budget on
+ * ordinary navigation, so after a handful of loads the server answered 429 and
+ * the app treated it as a provisioning failure and signed the learner out.
+ * One call per browser+account is enough: the server is idempotent, and the
+ * account already exists. The role is stored with the flag because the UI reads
+ * it for the admin entry; the server still authorises from the database.
+ */
+const SESSION_FLAG_PREFIX = 'cv:session:';
+
+interface CachedSession {
+  role?: UserRole;
+}
+
+const readCachedSession = (uid: string): CachedSession | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_FLAG_PREFIX + uid);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSession;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedSession = (uid: string, session: CachedSession): void => {
+  try {
+    window.localStorage.setItem(SESSION_FLAG_PREFIX + uid, JSON.stringify(session));
+  } catch {
+    // Storage full or blocked: the next load simply calls /auth/session again.
+  }
+};
+
+/** A 429/5xx/transport failure says nothing about the identity itself. */
+const isTransientFailure = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  (error.status === 0 || error.status === 429 || error.status >= 500);
+
 const toRole = (value: unknown): UserRole | undefined =>
   value === 'student' || value === 'faculty' || value === 'admin' ? value : undefined;
 
@@ -44,20 +86,36 @@ const toRole = (value: unknown): UserRole | undefined =>
  * Profile fields stay empty until the learner completes onboarding; nothing is
  * invented here.
  */
-const toAppUser = (firebaseUser: FirebaseUser, role?: UserRole): User => ({
-  _id: firebaseUser.uid,
-  fullName:
-    firebaseUser.displayName?.trim() || firebaseUser.email?.split('@')[0] || 'Engineer',
-  email: firebaseUser.email ?? '',
-  college: '',
-  department: '',
-  year: '',
-  preferredLanguage: 'English',
-  // The dashboard is the landing screen for every authenticated account; the
-  // onboarding flow remains reachable and is not forced by this view model.
-  onboarded: true,
-  ...(role ? { role } : {}),
-});
+const toAppUser = (
+  firebaseUser: FirebaseUser,
+  serverUser: Record<string, unknown> = {},
+  fallbackRole?: UserRole
+): User => {
+  const text = (field: string, fallback = ''): string =>
+    typeof serverUser[field] === 'string' ? (serverUser[field] as string) : fallback;
+  const role = toRole(serverUser.role) ?? fallbackRole;
+  const knownTechnologies = Array.isArray(serverUser.knownTechnologies)
+    ? serverUser.knownTechnologies.filter((technology): technology is string => typeof technology === 'string')
+    : [];
+
+  return {
+    _id: firebaseUser.uid,
+    fullName:
+      text('fullName', firebaseUser.displayName?.trim() || firebaseUser.email?.split('@')[0] || 'Engineer'),
+    email: text('email', firebaseUser.email ?? ''),
+    college: text('college'),
+    department: text('department'),
+    year: text('year'),
+    preferredLanguage: text('preferredLanguage', 'English'),
+    onboarded: typeof serverUser.onboarded === 'boolean' ? serverUser.onboarded : true,
+    ...(role ? { role } : {}),
+    avatarUrl: text('avatarUrl'),
+    careerGoal: text('careerGoal'),
+    experienceLevel: text('experienceLevel'),
+    knownTechnologies,
+    learningLanguage: text('learningLanguage'),
+  };
+};
 
 /**
  * Turns a provisioning failure into something a person can act on. These are the
@@ -131,14 +189,29 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       try {
         const idToken = await firebaseUser.getIdToken();
 
+        // Already provisioned on this browser: adopt the session without
+        // spending a request (and a rate-limit slot) on every navigation.
+        const cached = readCachedSession(firebaseUser.uid);
+        if (cached) {
+          const response = await apiFetch<{ user: Record<string, unknown> }>('/auth/me');
+          if (cancelled) return;
+          setUser(toAppUser(firebaseUser, response.user ?? {}, toRole(cached.role)));
+          setToken(idToken);
+          setAuthError('');
+          setLoading(false);
+          return;
+        }
+
         // The API provisions (or links) the MongoDB account idempotently. A
         // failure here must not look like a successful login.
         const session = await createFirebaseSession(idToken);
         if (cancelled) return;
 
-        setUser(
-          toAppUser(firebaseUser, toRole((session.user as { role?: unknown } | undefined)?.role))
-        );
+        const serverUser = session.user ?? {};
+        const role = toRole(serverUser.role);
+        writeCachedSession(firebaseUser.uid, { role });
+
+        setUser(toAppUser(firebaseUser, serverUser, role));
         setToken(idToken);
         setAuthError('');
         setLoading(false);
@@ -151,7 +224,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         setAuthError(describeProvisioningError(error));
         setLoading(false);
 
-        // Keep Firebase and the application in agreement: no half-session.
+        // A transient failure (429, 5xx, unreachable API) is not proof that the
+        // identity is invalid, so the Firebase session is kept and the next load
+        // retries. Only a real authentication/ownership failure signs out, which
+        // keeps Firebase and the application in agreement.
+        if (isTransientFailure(error)) return;
+
         try {
           await signOut(getFirebaseAuth());
         } catch {

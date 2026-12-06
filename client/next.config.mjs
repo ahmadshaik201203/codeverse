@@ -1,5 +1,23 @@
 /** @type {import('next').NextConfig} */
+import { PHASE_PRODUCTION_BUILD } from 'next/constants.js';
+
 const isDev = process.env.NODE_ENV !== 'production';
+
+/**
+ * Origin of the CodeVerse API, allowed in `connect-src`.
+ * Without it every authenticated request is reported as a CSP violation (the
+ * policy is report-only, so it still worked, but the console filled with
+ * errors and a future enforcement would have blocked the whole API).
+ */
+const apiOrigin = (() => {
+  const configured = (process.env.NEXT_PUBLIC_API_URL ?? '').trim();
+  if (!configured) return '';
+  try {
+    return new URL(configured).origin;
+  } catch {
+    return '';
+  }
+})();
 
 /**
  * Baseline document headers. The CSP is report-only so it cannot break the
@@ -12,7 +30,7 @@ const contentSecurityPolicy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com${isDev ? ' http://localhost:5000 ws://localhost:3000' : ''}`,
+  `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com${apiOrigin ? ` ${apiOrigin}` : ''}${isDev ? ' http://localhost:5000 ws://localhost:3000' : ''}`,
   "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
@@ -56,4 +74,39 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+export default (phase) => {
+  const isProductionBuild =
+    phase === PHASE_PRODUCTION_BUILD &&
+    (process.env.npm_lifecycle_event === 'build' || process.argv.includes('build'));
+
+  if (isProductionBuild) {
+    const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+    if (!configuredApiUrl) {
+      throw new Error(
+        'Production client builds require NEXT_PUBLIC_API_URL to be set at build time (including /api).'
+      );
+    }
+
+    let parsedApiUrl;
+    try {
+      parsedApiUrl = new URL(configuredApiUrl);
+    } catch {
+      throw new Error('NEXT_PUBLIC_API_URL must be an absolute http(s) URL ending in /api.');
+    }
+
+    if (
+      !['http:', 'https:'].includes(parsedApiUrl.protocol) ||
+      parsedApiUrl.pathname.replace(/\/+$/, '') !== '/api' ||
+      parsedApiUrl.search ||
+      parsedApiUrl.hash ||
+      parsedApiUrl.username ||
+      parsedApiUrl.password
+    ) {
+      throw new Error(
+        'NEXT_PUBLIC_API_URL must be an http(s) API base ending in /api, without query, fragment, or credentials.'
+      );
+    }
+  }
+
+  return nextConfig;
+};

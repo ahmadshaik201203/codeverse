@@ -7,7 +7,6 @@ import { useAuth } from '@/context/AuthContext';
 import ProtectedRoute from './ProtectedRoute';
 import {
   Activity,
-  Bell,
   Bot,
   Briefcase,
   ChevronDown,
@@ -68,6 +67,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
 
   const isActive = (href: string) => {
     if (href === '/dashboard') return pathname === '/dashboard';
@@ -95,6 +95,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     setMobileMenuOpen(false);
     await logout();
     router.replace('/login');
+  };
+
+  const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const query = globalSearch.trim();
+    if (!query) return;
+    router.push(`/dashboard/projects?search=${encodeURIComponent(query)}`);
   };
 
   const sidebar = (
@@ -228,28 +235,29 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           {/* Desktop top bar */}
           <header className="sticky top-0 z-30 hidden h-[68px] shrink-0 items-center justify-between gap-6 border-b border-ink/10 bg-ivory-warm/70 px-8 backdrop-blur-md md:flex">
-            <div className="relative w-full max-w-sm">
+            <form role="search" onSubmit={handleSearch} className="relative w-full max-w-sm">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint"
                 aria-hidden="true"
               />
               <input
                 type="search"
-                placeholder="Search projects, domains, concepts…"
-                aria-label="Search CodeVerse"
+                placeholder="Search projects, skills or technologies…"
+                aria-label="Search projects"
+                value={globalSearch}
+                onChange={(event) => setGlobalSearch(event.target.value)}
                 className="control h-10 pl-9 text-[13px]"
               />
-            </div>
+            </form>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label="Notifications"
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-ink/[0.05] hover:text-ink"
+              <Link
+                href="/dashboard#recent-activity"
+                aria-label="View recent activity"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-control text-ink-muted transition-colors hover:bg-ink/[0.05] hover:text-ink"
               >
-                <Bell className="h-[18px] w-[18px]" />
-                <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-forest" />
-              </button>
+                <Activity className="h-[18px] w-[18px]" aria-hidden="true" />
+              </Link>
 
               <div className="relative">
                 <button

@@ -29,7 +29,7 @@ export const getPublicPortfolio = async (
       )
       .populate({
         path: 'completedProjects',
-        select: 'title slug description domainSlug difficulty tags',
+        select: 'title slug description domainSlug difficulty estimatedTime tags',
       });
 
     if (!user) {

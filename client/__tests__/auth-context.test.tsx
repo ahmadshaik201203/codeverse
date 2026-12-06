@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
-import { createFirebaseSession } from '@/lib/api';
+import { apiFetch, createFirebaseSession } from '@/lib/api';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 
 vi.mock('@/lib/firebase', () => ({
@@ -19,6 +19,7 @@ vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
   return {
     ...actual,
+    apiFetch: vi.fn(),
     setAuthTokenProvider: vi.fn(),
     createFirebaseSession: vi.fn(),
   };
@@ -26,6 +27,7 @@ vi.mock('@/lib/api', async () => {
 
 const mockedOnAuthStateChanged = vi.mocked(onAuthStateChanged);
 const mockedSignOut = vi.mocked(signOut);
+const mockedApiFetch = vi.mocked(apiFetch);
 const mockedSession = vi.mocked(createFirebaseSession);
 
 let emitAuthState: ((user: FirebaseUser | null) => void) | null = null;
@@ -50,6 +52,8 @@ function Probe() {
       <span data-testid="email">{user?.email ?? 'none'}</span>
       <span data-testid="name">{user?.fullName ?? 'none'}</span>
       <span data-testid="role">{user?.role ?? 'none'}</span>
+      <span data-testid="college">{user?.college ?? 'none'}</span>
+      <span data-testid="experience">{user?.experienceLevel ?? 'none'}</span>
       <span data-testid="error">{authError || 'none'}</span>
       <button type="button" onClick={logout}>
         Sign out
@@ -70,6 +74,7 @@ describe('AuthProvider', () => {
     localStorage.clear();
     mockedOnAuthStateChanged.mockReset();
     mockedSignOut.mockClear();
+    mockedApiFetch.mockReset();
     mockedSession.mockReset();
     emitAuthState = null;
 
@@ -93,7 +98,13 @@ describe('AuthProvider', () => {
 
   it('adopts the session only after the account is provisioned', async () => {
     mockedSession.mockResolvedValue({
-      user: { role: 'student' },
+      user: {
+        role: 'student',
+        fullName: 'Ada Student',
+        college: 'CodeVerse University',
+        experienceLevel: 'Intermediate',
+        onboarded: true,
+      },
       isNewUser: true,
     });
 
@@ -108,6 +119,9 @@ describe('AuthProvider', () => {
     );
     expect(mockedSession).toHaveBeenCalledWith('firebase-id-token');
     expect(screen.getByTestId('role').textContent).toBe('student');
+    expect(screen.getByTestId('name').textContent).toBe('Ada Student');
+    expect(screen.getByTestId('college').textContent).toBe('CodeVerse University');
+    expect(screen.getByTestId('experience').textContent).toBe('Intermediate');
     expect(screen.getByTestId('token').textContent).toBe('firebase-id-token');
     expect(screen.getByTestId('loading').textContent).toBe('false');
     expect(screen.getByTestId('error').textContent).toBe('none');
@@ -132,6 +146,72 @@ describe('AuthProvider', () => {
     expect(screen.getByTestId('token').textContent).toBe('none');
     // The half-session is closed so Firebase and the app agree.
     expect(mockedSignOut).toHaveBeenCalled();
+  });
+
+  it('records the provisioning result so later loads skip /auth/session', async () => {
+    mockedSession.mockResolvedValue({ user: { role: 'faculty' }, isNewUser: false });
+
+    renderProvider();
+
+    await act(async () => {
+      emitAuthState?.(createFirebaseUser());
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('email').textContent).toBe('student@codeverse.test')
+    );
+    expect(mockedSession).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem('cv:session:uid-1') ?? '{}')).toEqual({ role: 'faculty' });
+  });
+
+  it('does not re-provision on a later load of the same account', async () => {
+    // A previous load already provisioned this browser.
+    localStorage.setItem('cv:session:uid-1', JSON.stringify({ role: 'student' }));
+    mockedApiFetch.mockResolvedValue({
+      user: {
+        role: 'student',
+        fullName: 'Ada Student',
+        college: 'CodeVerse University',
+        experienceLevel: 'Intermediate',
+        onboarded: true,
+      },
+    });
+
+    renderProvider();
+
+    await act(async () => {
+      emitAuthState?.(createFirebaseUser());
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('email').textContent).toBe('student@codeverse.test')
+    );
+    expect(screen.getByTestId('role').textContent).toBe('student');
+    expect(screen.getByTestId('name').textContent).toBe('Ada Student');
+    expect(screen.getByTestId('college').textContent).toBe('CodeVerse University');
+    expect(screen.getByTestId('experience').textContent).toBe('Intermediate');
+    expect(screen.getByTestId('token').textContent).toBe('firebase-id-token');
+    expect(mockedApiFetch).toHaveBeenCalledWith('/auth/me');
+    // The rate-limited endpoint is not touched again by ordinary navigation.
+    expect(mockedSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Firebase session when /auth/session is rate limited', async () => {
+    const { ApiError } = await import('@/lib/api');
+    mockedSession.mockRejectedValue(
+      new ApiError('Too many sign-in attempts. Please wait and try again.', 429, 'RATE_LIMITED')
+    );
+
+    renderProvider();
+
+    await act(async () => {
+      emitAuthState?.(createFirebaseUser());
+    });
+
+    await waitFor(() => expect(screen.getByTestId('error').textContent).toMatch(/too many/i));
+    expect(screen.getByTestId('email').textContent).toBe('none');
+    // A 429 says nothing about the identity: do not destroy the session.
+    expect(mockedSignOut).not.toHaveBeenCalled();
   });
 
   it('signs out of Firebase and clears the session', async () => {

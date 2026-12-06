@@ -22,10 +22,11 @@ export default function SmoothScroll() {
   const barTween = useRef<gsap.core.Tween | null>(null);
 
   useEffect(() => {
-    const reduced =
+    const systemReducedMotion =
       window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
       document.documentElement.dataset.motion === 'reduced';
-    if (reduced) return;
+    let reducedMotion =
+      systemReducedMotion || window.localStorage.getItem('cv:reduce-motion') === 'on';
 
     gsap.registerPlugin(ScrollTrigger);
     const lenis = new Lenis({
@@ -35,9 +36,13 @@ export default function SmoothScroll() {
     });
 
     const onRaf = (time: number) => lenis.raf(time * 1000);
+    let isRunning: boolean | null = null;
 
     const applyPreference = (enabled: boolean) => {
-      if (enabled) {
+      const shouldRun = enabled && !reducedMotion;
+      if (shouldRun === isRunning) return;
+      isRunning = shouldRun;
+      if (shouldRun) {
         gsap.ticker.add(onRaf);
         lenis.start();
       } else {
@@ -52,7 +57,13 @@ export default function SmoothScroll() {
     const onPreference = (event: Event) => {
       applyPreference((event as CustomEvent<boolean>).detail !== false);
     };
+    const onMotionPreference = (event: Event) => {
+      reducedMotion =
+        systemReducedMotion || (event as CustomEvent<boolean>).detail === true;
+      applyPreference(window.localStorage.getItem('cv:smooth-scroll') !== 'off');
+    };
     window.addEventListener('cv:smooth-scroll', onPreference);
+    window.addEventListener('cv:reduce-motion', onMotionPreference);
 
     gsap.ticker.lagSmoothing(0);
 
@@ -72,6 +83,7 @@ export default function SmoothScroll() {
 
     return () => {
       window.removeEventListener('cv:smooth-scroll', onPreference);
+      window.removeEventListener('cv:reduce-motion', onMotionPreference);
       gsap.ticker.remove(onRaf);
       barTween.current?.kill();
       lenis.destroy();

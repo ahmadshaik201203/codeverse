@@ -72,7 +72,7 @@ export default function MyProjectsPage() {
               <div key={row} className="h-44 animate-pulse rounded-card bg-ink/[0.06]" />
             ))}
           </div>
-        ) : entries.length === 0 ? (
+        ) : error ? null : entries.length === 0 ? (
           <EmptyState
             icon={FolderOpen}
             title="You have not started a project yet"

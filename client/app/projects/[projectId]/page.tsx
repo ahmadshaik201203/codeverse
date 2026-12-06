@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/Button';
 import { StarButton } from '@/components/ui/StarButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RelatedResources } from '@/components/learn/RelatedResources';
-import { apiFetchRaw, ApiError } from '@/lib/api';
+import { apiFetch, ApiError } from '@/lib/api';
 import { fetchGithubReferences, type GithubReference } from '@/lib/integrations';
 import { startProject } from '@/lib/progress';
 
@@ -35,6 +35,8 @@ export default function ProjectDetailPage() {
   const [project, setProject] = useState<ProjectData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notFound, setNotFound] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [references, setReferences] = useState<GithubReference[]>([]);
   const [referencesLoading, setReferencesLoading] = useState(false);
   const [referencesError, setReferencesError] = useState('');
@@ -59,32 +61,47 @@ export default function ProjectDetailPage() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchProjectDetails = async () => {
       setLoading(true);
+      setError('');
+      setNotFound(false);
+      setProject(null);
       try {
-        const res = await apiFetchRaw(`/projects/${projectId}`);
-
-        if (!res.ok) {
-          throw new Error('Project not found or failed to load');
+        const response = await apiFetch<{ project?: ProjectData }>(
+          `/projects/${encodeURIComponent(projectId)}`
+        );
+        if (cancelled) return;
+        if (!response.project) {
+          setError('The project service returned no project details. Please try again.');
+          return;
         }
-
-        const data = await res.json();
-        setProject(data.project);
+        setProject(response.project);
       } catch (err: unknown) {
-        if (err instanceof Error) {
-          setError(err.message);
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
         } else {
-          setError('An error occurred while loading project');
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : 'The project could not be loaded. Check your connection and try again.'
+          );
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     if (projectId) {
-      fetchProjectDetails();
+      void fetchProjectDetails();
     }
-  }, [projectId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, retryCount]);
 
   const primaryTechnology = project?.technologies?.[0] ?? '';
 
@@ -126,15 +143,39 @@ export default function ProjectDetailPage() {
     );
   }
 
-  if (error || !project) {
+  if (notFound) {
     return (
       <DashboardLayout>
         <EmptyState
           title="Project not found"
-          description={error || 'The requested project blueprint could not be found.'}
+          description="The requested project blueprint could not be found."
           action={
             <Button href="/dashboard/projects" variant="secondary" size="sm">
               Return to project library
+            </Button>
+          }
+          className="mt-10 py-16"
+        />
+      </DashboardLayout>
+    );
+  }
+
+  if (error || !project) {
+    return (
+      <DashboardLayout>
+        <EmptyState
+          tone="error"
+          title="Project unavailable"
+          description={error || 'Project details could not be loaded.'}
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRetryCount((count) => count + 1)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
             </Button>
           }
           className="mt-10 py-16"

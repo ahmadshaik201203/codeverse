@@ -64,10 +64,14 @@ export default function DashboardPage() {
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [projectsError, setProjectsError] = useState('');
+  const [activityError, setActivityError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    setProjectsError('');
+    setActivityError('');
 
     const [statsResult, projectsResult, activityResult] = await Promise.allSettled([
       apiFetch<{ stats: Stats }>('/gamification/stats'),
@@ -78,6 +82,7 @@ export default function DashboardPage() {
     if (statsResult.status === 'fulfilled') {
       setStats(statsResult.value.stats);
     } else {
+      setStats(null);
       const reason = statsResult.reason;
       setError(
         reason instanceof ApiError ? reason.message : 'Could not load your progress. Please try again.',
@@ -88,12 +93,22 @@ export default function DashboardPage() {
       setProjects(projectsResult.value.projects ?? []);
     } else {
       setProjects([]);
+      setProjectsError(
+        projectsResult.reason instanceof ApiError
+          ? projectsResult.reason.message
+          : 'Could not load recommended projects. Please try again.',
+      );
     }
 
     if (activityResult.status === 'fulfilled') {
       setActivity(activityResult.value.activity ?? []);
     } else {
       setActivity([]);
+      setActivityError(
+        activityResult.reason instanceof ApiError
+          ? activityResult.reason.message
+          : 'Could not load recent activity. Please try again.',
+      );
     }
 
     setLoading(false);
@@ -109,10 +124,10 @@ export default function DashboardPage() {
       : 0;
 
   const totals = [
-    { label: 'Total XP', value: stats?.xp ?? 0, icon: TrendingUp },
-    { label: 'Level', value: stats?.level ?? 1, icon: Award },
-    { label: 'Day streak', value: stats?.streak ?? 0, icon: Flame },
-    { label: 'Badges', value: stats?.badges.length ?? 0, icon: Sparkles },
+    { label: 'Total XP', value: stats?.xp ?? '—', icon: TrendingUp },
+    { label: 'Level', value: stats?.level ?? '—', icon: Award },
+    { label: 'Day streak', value: stats?.streak ?? '—', icon: Flame },
+    { label: 'Badges', value: stats?.badges.length ?? '—', icon: Sparkles },
   ];
 
   return (
@@ -198,13 +213,17 @@ export default function DashboardPage() {
                     </li>
                   ))}
                 </ul>
-              ) : (
+              ) : stats ? (
                 <EmptyState
                   icon={Activity}
                   title="No verified skills yet"
                   description="Scores appear here once your submitted work has been reviewed and verified."
                   className="py-10"
                 />
+              ) : (
+                <p className="py-10 text-center text-[13px] text-[var(--color-danger)]">
+                  Progress and skills are unavailable until your account data can be loaded.
+                </p>
               )}
             </div>
           </Card>
@@ -228,9 +247,11 @@ export default function DashboardPage() {
             <Card className="p-6">
               <div className="flex items-baseline justify-between">
                 <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-faint">
-                  Level {stats?.level ?? 1}
+                  {stats ? `Level ${stats.level}` : 'Level unavailable'}
                 </span>
-                <span className="font-mono text-[11px] text-forest">{stats?.xp ?? 0} XP</span>
+                <span className="font-mono text-[11px] text-forest">
+                  {stats ? `${stats.xp} XP` : '—'}
+                </span>
               </div>
               <div className="mt-3 h-[5px] overflow-hidden rounded-full bg-ink/10">
                 <div
@@ -239,9 +260,11 @@ export default function DashboardPage() {
                 />
               </div>
               <p className="mt-3 text-[11.5px] leading-relaxed text-ink-faint">
-                {stats && stats.xp > 0
-                  ? `${stats.xpProgressInLevel} / ${stats.xpForNextLevel} XP to the next level`
-                  : 'No XP earned yet — complete a verified task to begin.'}
+                {!stats
+                  ? 'Progress unavailable until stats load.'
+                  : stats.xp > 0
+                    ? `${stats.xpProgressInLevel} / ${stats.xpForNextLevel} XP to the next level`
+                    : 'No XP earned yet — complete a verified task to begin.'}
               </p>
             </Card>
           </div>
@@ -269,6 +292,17 @@ export default function DashboardPage() {
               {[1, 2].map((row) => (
                 <div key={row} className="h-44 animate-pulse rounded-card bg-ink/[0.06]" />
               ))}
+            </div>
+          ) : projectsError ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-card border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-[13px] text-[var(--color-danger)]">{projectsError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={load}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry
+              </Button>
             </div>
           ) : projects.length > 0 ? (
             <div className="grid gap-4 sm:grid-cols-2">
@@ -323,7 +357,7 @@ export default function DashboardPage() {
           )}
         </section>
 
-        <Card className="p-6">
+        <Card id="recent-activity" className="p-6">
           <h2 className="flex items-center gap-2 font-serif text-[19px] tracking-[-0.01em] text-ink">
             <TrendingUp className="h-4 w-4 text-forest" aria-hidden="true" />
             Recent activity
@@ -334,6 +368,14 @@ export default function DashboardPage() {
                 {[1, 2, 3].map((row) => (
                   <div key={row} className="h-10 animate-pulse rounded bg-ink/[0.06]" />
                 ))}
+              </div>
+            ) : activityError ? (
+              <div role="alert" className="space-y-3">
+                <p className="text-[13px] text-[var(--color-danger)]">{activityError}</p>
+                <Button type="button" variant="secondary" size="sm" onClick={load}>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Retry
+                </Button>
               </div>
             ) : activity.length > 0 ? (
               <ul className="divide-y divide-ink/10">

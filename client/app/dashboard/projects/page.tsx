@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
-import { apiFetchRaw } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 
 const difficulties = ['All', 'Beginner', 'Intermediate', 'Advanced'];
 const tags = ['All', 'Web', 'API', 'AI', 'SaaS', 'Industry'];
@@ -22,12 +22,20 @@ export default function ProjectsDiscoveryPage() {
   const [activeDifficulty, setActiveDifficulty] = useState('All');
   const [activeTag, setActiveTag] = useState('All');
   const [sortBy, setSortBy] = useState('recommended');
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    const fetchProjects = async () => {
-      setLoading(true);
-      setError('');
-      try {
+    const query = new URLSearchParams(window.location.search).get('search');
+    if (query) setSearchQuery(query);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+
+    const timerId = setTimeout(() => {
+      const fetchProjects = async () => {
         const queryParams = new URLSearchParams();
 
         if (searchQuery) queryParams.append('search', searchQuery);
@@ -35,29 +43,32 @@ export default function ProjectsDiscoveryPage() {
         if (activeTag !== 'All') queryParams.append('tag', activeTag);
         if (sortBy) queryParams.append('sort', sortBy);
 
-        const res = await apiFetchRaw(`/projects?${queryParams.toString()}`);
-
-        if (res.ok) {
-          const data = await res.json();
-          setProjects(data.projects ?? []);
-        } else {
+        try {
+          const response = await apiFetch<{ projects: ProjectData[] }>(
+            `/projects?${queryParams.toString()}`
+          );
+          if (!cancelled) setProjects(response.projects ?? []);
+        } catch (err) {
+          if (cancelled) return;
           setProjects([]);
-          setError('Projects could not be loaded right now.');
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : 'Projects could not be loaded. Check your connection and try again.'
+          );
+        } finally {
+          if (!cancelled) setLoading(false);
         }
-      } catch {
-        setProjects([]);
-        setError('Could not reach the CodeVerse API.');
-      } finally {
-        setLoading(false);
-      }
-    };
+      };
 
-    const timerId = setTimeout(() => {
-      fetchProjects();
+      void fetchProjects();
     }, 300);
 
-    return () => clearTimeout(timerId);
-  }, [searchQuery, activeDifficulty, activeTag, sortBy]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [searchQuery, activeDifficulty, activeTag, sortBy, retryCount]);
 
   const clearFilters = () => {
     setSearchQuery('');
@@ -172,7 +183,12 @@ export default function ProjectsDiscoveryPage() {
             title="Projects unavailable"
             description={error}
             action={
-              <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRetryCount((count) => count + 1)}
+            >
                 Try again
               </Button>
             }

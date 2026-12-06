@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -61,6 +61,7 @@ const toProfile = (user: Record<string, unknown>): ProfileState => ({
 function applyMotion(reduced: boolean) {
   document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
   window.localStorage.setItem(MOTION_KEY, reduced ? 'on' : 'off');
+  window.dispatchEvent(new CustomEvent<boolean>('cv:reduce-motion', { detail: reduced }));
 }
 
 function applySmoothScroll(enabled: boolean) {
@@ -114,6 +115,7 @@ export default function SettingsPage() {
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState('');
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
   useEffect(() => {
@@ -125,30 +127,26 @@ export default function SettingsPage() {
     applySmoothScroll(scroll);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        const response = await apiFetch<{ user: Record<string, unknown> }>('/auth/me');
-        if (cancelled) return;
-        setProfile(toProfile(response.user ?? {}));
-      } catch (error) {
-        if (cancelled) return;
-        setProfileError(
-          error instanceof ApiError ? error.message : 'Could not load your profile right now.'
-        );
-      } finally {
-        if (!cancelled) setProfileLoading(false);
-      }
-    };
-
-    void load();
-
-    return () => {
-      cancelled = true;
-    };
+  const loadProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError('');
+    try {
+      const response = await apiFetch<{ user: Record<string, unknown> }>('/auth/me');
+      setProfile(toProfile(response.user ?? {}));
+      setProfileLoadFailed(false);
+    } catch (error) {
+      setProfileLoadFailed(true);
+      setProfileError(
+        error instanceof ApiError ? error.message : 'Could not load your profile right now.'
+      );
+    } finally {
+      setProfileLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   const onMotion = (next: boolean) => {
     setReduceMotion(next);
@@ -234,12 +232,22 @@ export default function SettingsPage() {
           </div>
 
           {profileError ? (
-            <p
+            <div
               role="alert"
-              className="mt-4 rounded-control border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-3.5 py-2.5 text-[12.5px] text-[var(--color-danger)]"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-control border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-3.5 py-2.5"
             >
-              {profileError}
-            </p>
+              <p className="text-[12.5px] text-[var(--color-danger)]">{profileError}</p>
+              {profileLoadFailed ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void loadProfile()}
+                >
+                  Retry profile
+                </Button>
+              ) : null}
+            </div>
           ) : null}
 
           <form className="mt-6 space-y-5" onSubmit={saveProfile} noValidate>

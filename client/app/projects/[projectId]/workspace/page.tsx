@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -26,7 +26,8 @@ import { Button } from '@/components/ui/Button';
 import { StarButton } from '@/components/ui/StarButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { cn } from '@/lib/cn';
-import { apiFetchRaw } from '@/lib/api';
+import { ApiError, apiFetch, apiFetchRaw } from '@/lib/api';
+import ProtectedRoute from '@/components/ProtectedRoute';
 
 interface ChatMessage {
   role: 'user' | 'mentor';
@@ -122,11 +123,21 @@ button?.addEventListener('click', () => {
 ];
 
 export default function ProjectWorkspacePage() {
+  return (
+    <ProtectedRoute requireOnboarded>
+      <ProjectWorkspaceContent />
+    </ProtectedRoute>
+  );
+}
+
+function ProjectWorkspaceContent() {
   const params = useParams();
   const projectId = params.projectId as string;
 
   const [project, setProject] = useState<ProjectData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [projectError, setProjectError] = useState('');
+  const [projectNotFound, setProjectNotFound] = useState(false);
 
   const [files, setFiles] = useState<WorkspaceFile[]>([]);
   const [activeFileName, setActiveFileName] = useState('index.html');
@@ -158,23 +169,35 @@ export default function ProjectWorkspacePage() {
     [files],
   );
 
-  useEffect(() => {
-    const fetchProject = async () => {
-      try {
-        const res = await apiFetchRaw(`/projects/${projectId}`);
-        if (res.ok) {
-          const data = await res.json();
-          setProject(data.project);
-          setFiles(createInitialFiles(data.project.title));
-        }
-      } catch (err) {
-        console.error('Failed to load project', err);
-      } finally {
-        setLoading(false);
+  const loadProject = useCallback(async () => {
+    if (!projectId) return;
+
+    setLoading(true);
+    setProjectError('');
+    setProjectNotFound(false);
+    try {
+      const response = await apiFetch<{ project: ProjectData }>(`/projects/${projectId}`);
+      setProject(response.project);
+      setFiles(createInitialFiles(response.project.title));
+    } catch (err) {
+      setProject(null);
+      if (err instanceof ApiError && err.status === 404) {
+        setProjectNotFound(true);
+      } else {
+        setProjectError(
+          err instanceof ApiError
+            ? err.message
+            : 'Could not load this project. Check your connection and try again.'
+        );
       }
-    };
-    if (projectId) fetchProject();
+    } finally {
+      setLoading(false);
+    }
   }, [projectId]);
+
+  useEffect(() => {
+    void loadProject();
+  }, [loadProject]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -329,12 +352,25 @@ export default function ProjectWorkspacePage() {
     return (
       <div className="flex h-[100dvh] items-center justify-center p-6">
         <EmptyState
-          title="Project not found"
-          description="This workspace could not be opened because the project specification is missing."
+          tone={projectError ? 'error' : 'neutral'}
+          title={projectError ? 'Workspace unavailable' : 'Project not found'}
+          description={
+            projectError ||
+            (projectNotFound
+              ? 'This project may have been removed from the catalogue.'
+              : 'This workspace could not be opened because the project specification is missing.')
+          }
           action={
-            <Button href="/dashboard/projects" variant="secondary" size="sm">
-              Back to projects
-            </Button>
+            projectError ? (
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadProject()}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry
+              </Button>
+            ) : (
+              <Button href="/dashboard/projects" variant="secondary" size="sm">
+                Back to projects
+              </Button>
+            )
           }
         />
       </div>

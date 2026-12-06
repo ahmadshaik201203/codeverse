@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { BookmarkCheck, Filter, RefreshCw, Search, X } from 'lucide-react';
 import DashboardLayout from '@/components/DashboardLayout';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -23,12 +24,14 @@ import {
 const selectClass =
   'h-10 rounded-control border border-ink/15 bg-ivory-warm/70 px-3 text-[12.5px] text-ink-soft focus:border-forest focus:outline-none';
 
-export default function LearnPage() {
+function LearnContent() {
+  const searchParams = useSearchParams();
+  const requestedCategory = searchParams.get('category') ?? 'all';
   const [categories, setCategories] = useState<ResourceCategory[]>([]);
   const [items, setItems] = useState<ResourceSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [category, setCategory] = useState('all');
+  const [category, setCategory] = useState(requestedCategory);
   const [difficulty, setDifficulty] = useState('all');
   const [pricing, setPricing] = useState('all');
   const [search, setSearch] = useState('');
@@ -36,6 +39,7 @@ export default function LearnPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [categoriesError, setCategoriesError] = useState('');
   const [busySlug, setBusySlug] = useState('');
 
   useEffect(() => {
@@ -48,18 +52,27 @@ export default function LearnPage() {
   }, [category, difficulty, pricing, debouncedSearch]);
 
   useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        const response = await apiFetch<{ categories: ResourceCategory[] }>(
-          '/resources/categories'
-        );
-        setCategories(response.categories ?? []);
-      } catch {
-        setCategories([]);
-      }
-    };
-    loadCategories();
+    setCategory(requestedCategory);
+  }, [requestedCategory]);
+
+  const loadCategories = useCallback(async () => {
+    setCategoriesError('');
+    try {
+      const response = await apiFetch<{ categories: ResourceCategory[] }>(
+        '/resources/categories'
+      );
+      setCategories(response.categories ?? []);
+    } catch (err) {
+      setCategories([]);
+      setCategoriesError(
+        err instanceof ApiError ? err.message : 'Could not load learning categories. Please retry.'
+      );
+    }
   }, []);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -146,8 +159,7 @@ export default function LearnPage() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="space-y-7">
+    <div className="space-y-7">
         <PageHeader
           eyebrow="Explore & learn"
           title="Learning resources"
@@ -161,6 +173,19 @@ export default function LearnPage() {
         />
 
         <div className="space-y-4">
+          {categoriesError ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-card border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-[13px] text-[var(--color-danger)]">{categoriesError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={loadCategories}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry categories
+              </Button>
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="relative w-full lg:max-w-md">
               <Search
@@ -355,7 +380,24 @@ export default function LearnPage() {
             </p>
           </Card>
         ) : null}
-      </div>
+    </div>
+  );
+}
+
+export default function LearnPage() {
+  return (
+    <DashboardLayout>
+      <Suspense
+        fallback={
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {[1, 2, 3].map((row) => (
+              <div key={row} className="h-56 animate-pulse rounded-card bg-ink/[0.06]" />
+            ))}
+          </div>
+        }
+      >
+        <LearnContent />
+      </Suspense>
     </DashboardLayout>
   );
 }

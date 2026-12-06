@@ -43,9 +43,9 @@ interface PortfolioData {
   showcaseProjects: Array<{
     _id: string;
     title: string;
-    shortDescription: string;
+    description: string;
     difficulty: string;
-    estimatedHours: number;
+    estimatedTime: string;
     tags: string[];
   }>;
 }
@@ -284,14 +284,14 @@ export default function PublicPortfolioPage() {
                         <div className="flex items-center justify-between gap-3">
                           <Badge tone="outline">{project.difficulty}</Badge>
                           <span className="font-mono text-[10.5px] text-ink-faint">
-                            {project.estimatedHours}h
+                            {project.estimatedTime}
                           </span>
                         </div>
                         <h3 className="mt-4 font-serif text-[18px] leading-snug tracking-[-0.01em] text-ink">
                           {project.title}
                         </h3>
                         <p className="mt-2 flex-1 text-[12.5px] leading-relaxed text-ink-muted">
-                          {project.shortDescription}
+                          {project.description}
                         </p>
                         {project.tags.length > 0 ? (
                           <div className="mt-4 flex flex-wrap gap-1.5">

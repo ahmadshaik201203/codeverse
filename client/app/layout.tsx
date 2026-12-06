@@ -4,7 +4,7 @@ import './globals.css';
 import '@/components/ui/uiverse.css';
 import Providers from './Providers';
 import GlobalBackground from '@/components/GlobalBackground';
-import SmoothScroll from '@/components/SmoothScroll';
+import SmoothScrollMount from '@/components/SmoothScrollMount';
 
 /**
  * Global typography: Bodoni Moda (variable font, opsz + wght axes).
@@ -53,7 +53,7 @@ export default function RootLayout({
         <a href="#main-content" className="skip-link">
           Skip to content
         </a>
-        <SmoothScroll />
+        <SmoothScrollMount />
         <GlobalBackground />
         <div id="main-content" tabIndex={-1} className="contents">
           <Providers>{children}</Providers>

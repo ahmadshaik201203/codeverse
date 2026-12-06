@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { apiFetch, ApiError } from '@/lib/api';
 import ProjectBlueprintPage from '@/app/projects/[projectId]/blueprint/page';
+import { completeRoadmapTask, fetchRoadmap } from '@/lib/progress';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ projectId: 'project-1' }),
@@ -20,7 +21,14 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, apiFetch: vi.fn() };
 });
 
+vi.mock('@/lib/progress', () => ({
+  completeRoadmapTask: vi.fn(),
+  fetchRoadmap: vi.fn(),
+}));
+
 const mockedApiFetch = vi.mocked(apiFetch);
+const mockedCompleteRoadmapTask = vi.mocked(completeRoadmapTask);
+const mockedFetchRoadmap = vi.mocked(fetchRoadmap);
 
 const project = {
   _id: 'project-1',
@@ -48,6 +56,44 @@ const savedBlueprint = {
   model: 'gemini-2.5-flash',
   generatedAt: '2026-11-20T10:00:00.000Z',
 };
+
+const roadmapResponse = (firstCompleted: boolean, secondCompleted = firstCompleted) => ({
+  project: {
+    _id: 'project-1',
+    slug: 'ai-ecommerce-platform',
+    title: 'AI E-commerce Platform',
+    difficulty: 'Intermediate',
+    domainSlug: 'full-stack-development',
+    estimatedTime: '10 hours',
+  },
+  enrolled: true,
+  enrollment: {
+    status: 'active' as const,
+    startedAt: null,
+    lastActivityAt: null,
+    completedAt: null,
+    completedTaskKeys: [
+      ...(firstCompleted ? ['0:0'] : []),
+      ...(secondCompleted ? ['0:1'] : []),
+    ],
+  },
+  hasBlueprint: true,
+  roadmap: [
+    {
+      phase: 'Phase 1: Data model',
+      phaseIndex: 0,
+      tasks: [
+        { taskIndex: 0, text: 'Design the schema', completed: firstCompleted },
+        { taskIndex: 1, text: 'Seed the catalogue', completed: secondCompleted },
+      ],
+    },
+  ],
+  progress: {
+    total: 2,
+    completed: Number(firstCompleted) + Number(secondCompleted),
+    percent: (Number(firstCompleted) + Number(secondCompleted)) * 50,
+  },
+});
 
 const noSavedBlueprint = () =>
   Promise.reject(
@@ -83,6 +129,13 @@ const generateCalls = () =>
 describe('Blueprint page', () => {
   beforeEach(() => {
     mockedApiFetch.mockReset();
+    mockedFetchRoadmap.mockReset().mockResolvedValue(roadmapResponse(false));
+    mockedCompleteRoadmapTask.mockReset().mockResolvedValue({
+      duplicate: false,
+      status: 'active',
+      progress: { total: 2, completed: 1, percent: 50 },
+      roadmap: roadmapResponse(true, false).roadmap,
+    });
   });
 
   it('shows a loading state while the saved blueprint request is in flight', () => {
@@ -185,5 +238,48 @@ describe('Blueprint page', () => {
 
     expect(await screen.findByText(/project not found/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+  });
+
+  it('restores saved task completion and progress when the blueprint is reopened', async () => {
+    mockFlow({ saved: () => Promise.resolve(savedBlueprint) });
+    mockedFetchRoadmap.mockResolvedValue(roadmapResponse(true));
+
+    render(<ProjectBlueprintPage />);
+
+    expect(await screen.findByRole('progressbar', { name: /implementation progress/i })).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: /implementation progress/i }).getAttribute('aria-valuenow')).toBe('100');
+    expect(screen.getByRole('button', { name: /design the schema/i }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows progress as unavailable after a failed read and retries the persisted state', async () => {
+    mockFlow({ saved: () => Promise.resolve(savedBlueprint) });
+    mockedFetchRoadmap
+      .mockRejectedValueOnce(new ApiError('Progress database unavailable.', 503, 'SERVICE_UNAVAILABLE'))
+      .mockResolvedValueOnce(roadmapResponse(true));
+
+    render(<ProjectBlueprintPage />);
+
+    expect(await screen.findByText('Progress database unavailable.')).toBeTruthy();
+    expect(screen.getByText('Progress unavailable')).toBeTruthy();
+    expect(screen.queryByRole('progressbar', { name: /implementation progress/i })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /retry progress/i }));
+
+    expect(await screen.findByRole('progressbar', { name: /implementation progress/i })).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: /implementation progress/i }).getAttribute('aria-valuenow')).toBe('100');
+    expect(screen.getByRole('button', { name: /design the schema/i }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('saves task completion through the progress API', async () => {
+    mockFlow({ saved: () => Promise.resolve(savedBlueprint) });
+
+    render(<ProjectBlueprintPage />);
+    const task = await screen.findByRole('button', { name: /design the schema/i });
+
+    await userEvent.click(task);
+
+    expect(mockedCompleteRoadmapTask).toHaveBeenCalledWith('project-1', 0, 0);
+    await waitFor(() => expect(task.getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByRole('progressbar', { name: /implementation progress/i }).getAttribute('aria-valuenow')).toBe('50');
   });
 });

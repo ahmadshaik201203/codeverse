@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch, apiFetchRaw, ApiError } from '@/lib/api';
+import { apiFetch, ApiError } from '@/lib/api';
 import {
   BookOpen,
   ExternalLink,
@@ -56,7 +56,9 @@ export default function CommunityPage() {
   const [articlesLoading, setArticlesLoading] = useState(true);
   const [articlesError, setArticlesError] = useState('');
 
-  const fetchPosts = async (q = '') => {
+  const fetchPosts = useCallback(async (q = '') => {
+    setLoading(true);
+    setError('');
     try {
       const data = await apiFetch<{ posts: Post[] }>(
         q ? `/community/posts?search=${encodeURIComponent(q)}` : '/community/posts',
@@ -69,11 +71,11 @@ export default function CommunityPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchPosts();
-  }, []);
+    void fetchPosts();
+  }, [fetchPosts]);
 
   // External reading is separate from discussions: if dev.to is down the
   // discussion list must keep working, so its state is never shared.
@@ -100,8 +102,7 @@ export default function CommunityPage() {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    fetchPosts(search);
+    void fetchPosts(search);
   };
 
   const handleCreatePost = async () => {
@@ -109,7 +110,7 @@ export default function CommunityPage() {
     setPosting(true);
 
     try {
-      const res = await apiFetchRaw('/community/posts', {
+      await apiFetch('/community/posts', {
         method: 'POST',
         body: JSON.stringify({
           title: newTitle,
@@ -120,18 +121,13 @@ export default function CommunityPage() {
             .filter(Boolean),
         }),
       });
-
-      if (res.ok) {
-        setNewTitle('');
-        setNewContent('');
-        setNewTags('');
-        setShowNew(false);
-        fetchPosts();
-      } else {
-        setError('Could not publish your discussion.');
-      }
-    } catch {
-      setError('Could not publish your discussion.');
+      setNewTitle('');
+      setNewContent('');
+      setNewTags('');
+      setShowNew(false);
+      void fetchPosts(search);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not publish your discussion.');
     } finally {
       setPosting(false);
     }
@@ -142,18 +138,14 @@ export default function CommunityPage() {
     setReplying(true);
 
     try {
-      const res = await apiFetchRaw(`/community/posts/${postId}/replies`, {
+      await apiFetch(`/community/posts/${postId}/replies`, {
         method: 'POST',
         body: JSON.stringify({ content: replyText }),
       });
-      if (res.ok) {
-        setReplyText('');
-        fetchPosts();
-      } else {
-        setError('Could not post your answer.');
-      }
-    } catch {
-      setError('Could not post your answer.');
+      setReplyText('');
+      void fetchPosts(search);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not post your answer.');
     } finally {
       setReplying(false);
     }
@@ -161,10 +153,10 @@ export default function CommunityPage() {
 
   const handleUpvote = async (postId: string) => {
     try {
-      await apiFetchRaw(`/community/posts/${postId}/upvote`, { method: 'POST' });
-      fetchPosts();
-    } catch {
-      console.error('Failed to upvote');
+      await apiFetch(`/community/posts/${postId}/upvote`, { method: 'POST' });
+      void fetchPosts(search);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not upvote this discussion.');
     }
   };
 
@@ -209,9 +201,13 @@ export default function CommunityPage() {
         {error ? (
           <div
             role="alert"
-            className="rounded-card border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-4 py-3 text-[13px] text-[var(--color-danger)]"
+            className="flex flex-col gap-3 rounded-card border border-[var(--color-danger)]/30 bg-[var(--color-danger-tint)] px-4 py-3 text-[13px] text-[var(--color-danger)] sm:flex-row sm:items-center sm:justify-between"
           >
-            {error}
+            <p>{error}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void fetchPosts(search)}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry discussions
+            </Button>
           </div>
         ) : null}
 

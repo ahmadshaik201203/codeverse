@@ -1,16 +1,16 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Layers } from 'lucide-react';
+import { ArrowLeft, Layers, RefreshCw } from 'lucide-react';
 import ProjectCard, { ProjectData } from '../../../../components/ProjectCard';
 import DashboardLayout from '@/components/DashboardLayout';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { apiFetchRaw } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 
 export default function DomainProjectsPage() {
   const params = useParams();
@@ -18,27 +18,31 @@ export default function DomainProjectsPage() {
 
   const [projects, setProjects] = useState<ProjectData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    const fetchDomainProjects = async () => {
-      setLoading(true);
-      try {
-        const res = await apiFetchRaw(`/domains/${slug}/projects`);
-        if (res.ok) {
-          const data = await res.json();
-          setProjects(data.projects ?? []);
-        }
-      } catch (error) {
-        console.error('Failed to fetch domain projects', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    if (slug) {
-      fetchDomainProjects();
+  const loadProjects = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await apiFetch<{ projects: ProjectData[] }>(
+        `/domains/${encodeURIComponent(slug)}/projects`
+      );
+      setProjects(response.projects ?? []);
+    } catch (err) {
+      setProjects([]);
+      setError(
+        err instanceof ApiError ? err.message : 'Could not load projects for this domain. Please try again.'
+      );
+    } finally {
+      setLoading(false);
     }
   }, [slug]);
+
+  useEffect(() => {
+    if (slug) {
+      void loadProjects();
+    }
+  }, [loadProjects, slug]);
 
   const domainFormatted = slug
     ? slug.replace(/-/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
@@ -68,6 +72,19 @@ export default function DomainProjectsPage() {
               <div key={row} className="h-72 animate-pulse rounded-card bg-ink/[0.06]" />
             ))}
           </div>
+        ) : error ? (
+          <EmptyState
+            tone="error"
+            icon={Layers}
+            title="Domain projects could not be loaded"
+            description={error}
+            action={
+              <Button type="button" variant="secondary" size="sm" onClick={loadProjects}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry
+              </Button>
+            }
+          />
         ) : projects.length > 0 ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {projects.map((project) => (
