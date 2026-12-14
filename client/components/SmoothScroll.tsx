@@ -6,12 +6,12 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 
 /**
- * Global smooth-scroll layer.
+ * Global scroll integration.
  *
- * Lenis drives the native scroll position with momentum; GSAP's ticker runs
- * the rAF loop so ScrollTrigger stays in sync. Mounted once from the root
- * layout. Entirely disabled when the visitor prefers reduced motion or has
- * turned smooth scrolling off in Settings (the `cv:smooth-scroll` event).
+ * Wheel and touch gestures stay native so trackpads, mouse wheels, keyboard
+ * input and nested scrollers keep browser behavior. Lenis only animates
+ * same-page anchors when motion is enabled; its native scroll events keep
+ * GSAP and the progress bar in sync.
  *
  * The progress bar is written straight to the DOM inside Lenis' scroll
  * callback — updating React state per scroll frame would re-render the whole
@@ -32,22 +32,21 @@ export default function SmoothScroll() {
     const lenis = new Lenis({
       duration: 1.05,
       anchors: true,
-      smoothWheel: true,
+      smoothWheel: false,
     });
 
     const onRaf = (time: number) => lenis.raf(time * 1000);
-    let isRunning: boolean | null = null;
+    let animationsEnabled: boolean | null = null;
 
     const applyPreference = (enabled: boolean) => {
       const shouldRun = enabled && !reducedMotion;
-      if (shouldRun === isRunning) return;
-      isRunning = shouldRun;
+      if (shouldRun === animationsEnabled) return;
+      animationsEnabled = shouldRun;
+      lenis.options.anchors = shouldRun;
       if (shouldRun) {
         gsap.ticker.add(onRaf);
-        lenis.start();
       } else {
         gsap.ticker.remove(onRaf);
-        lenis.stop();
       }
     };
 

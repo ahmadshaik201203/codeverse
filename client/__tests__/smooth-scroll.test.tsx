@@ -12,15 +12,20 @@ const controls = vi.hoisted(() => ({
   lagSmoothing: vi.fn(),
   progress: vi.fn(),
   tweenKill: vi.fn(),
+  lenisOptions: null as null | { smoothWheel?: boolean; anchors?: boolean },
 }));
 
 vi.mock('lenis', () => ({
-  default: vi.fn(() => ({
-    start: controls.start,
-    stop: controls.stop,
-    destroy: controls.destroy,
-    on: vi.fn(),
-  })),
+  default: vi.fn((options: { smoothWheel?: boolean; anchors?: boolean }) => {
+    controls.lenisOptions = options;
+    return {
+      start: controls.start,
+      stop: controls.stop,
+      destroy: controls.destroy,
+      options,
+      on: vi.fn(),
+    };
+  }),
 }));
 
 vi.mock('gsap', () => ({
@@ -42,35 +47,63 @@ vi.mock('gsap/ScrollTrigger', () => ({
 describe('SmoothScroll motion preferences', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    controls.lenisOptions = null;
     localStorage.clear();
     document.documentElement.dataset.motion = 'full';
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
   });
 
-  it('stops and resumes smooth scrolling when reduce motion changes', () => {
+  it('leaves wheel input native and toggles only anchor animation with motion preferences', () => {
     render(<SmoothScroll />);
 
-    expect(controls.start).toHaveBeenCalledTimes(1);
+    expect(controls.lenisOptions?.smoothWheel).toBe(false);
+    expect(controls.lenisOptions?.anchors).toBe(true);
     act(() => {
       window.dispatchEvent(new CustomEvent<boolean>('cv:reduce-motion', { detail: true }));
     });
-    expect(controls.stop).toHaveBeenCalledTimes(1);
+    expect(controls.lenisOptions?.anchors).toBe(false);
+    expect(controls.stop).not.toHaveBeenCalled();
+    expect(controls.start).not.toHaveBeenCalled();
     expect(controls.tickerRemove).toHaveBeenCalledTimes(1);
 
     localStorage.setItem('cv:reduce-motion', 'off');
     act(() => {
       window.dispatchEvent(new CustomEvent<boolean>('cv:reduce-motion', { detail: false }));
     });
-    expect(controls.start).toHaveBeenCalledTimes(2);
+    expect(controls.lenisOptions?.anchors).toBe(true);
     expect(controls.tickerAdd).toHaveBeenCalledTimes(2);
   });
 
-  it('starts stopped when reduced motion was already saved', () => {
+  it('keeps native wheel scrolling available when reduced motion was already saved', () => {
     localStorage.setItem('cv:reduce-motion', 'on');
 
     render(<SmoothScroll />);
 
-    expect(controls.stop).toHaveBeenCalledTimes(1);
+    expect(controls.lenisOptions?.smoothWheel).toBe(false);
+    expect(controls.lenisOptions?.anchors).toBe(false);
+    expect(controls.stop).not.toHaveBeenCalled();
+    expect(controls.start).not.toHaveBeenCalled();
+    expect(controls.tickerAdd).not.toHaveBeenCalled();
+  });
+
+  it('keeps native wheel scrolling available when the smooth-scroll setting is off', () => {
+    render(<SmoothScroll />);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent<boolean>('cv:smooth-scroll', { detail: false }));
+    });
+
+    expect(controls.lenisOptions?.smoothWheel).toBe(false);
+    expect(controls.lenisOptions?.anchors).toBe(false);
+    expect(controls.stop).not.toHaveBeenCalled();
+    expect(controls.tickerRemove).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent<boolean>('cv:smooth-scroll', { detail: true }));
+    });
+
+    expect(controls.lenisOptions?.anchors).toBe(true);
+    expect(controls.tickerAdd).toHaveBeenCalledTimes(2);
     expect(controls.start).not.toHaveBeenCalled();
   });
 });

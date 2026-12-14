@@ -76,8 +76,8 @@
   html {
     background-color: var(--ivory-100);
     -webkit-text-size-adjust: 100%;
-    /* Smooth scrolling is owned by Lenis (components/SmoothScroll.tsx);
-       a CSS smooth-behaviour here would double-animate anchor jumps. */
+    /* Native input scrolling stays browser-owned. Lenis optionally animates
+       same-page anchors; a CSS smooth behavior here would double-animate them. */
     scrollbar-color: var(--sage-300) transparent;
   }
 
