@@ -15,19 +15,19 @@ export const DEFAULT_MENTOR_MODE: MentorMode = 'learn';
 /** Per-mode behaviour injected into the system instruction. */
 export const MODE_INSTRUCTIONS: Record<MentorMode, string> = {
   learn:
-    'Teach using the Socratic method: ask a guiding question or give a small hint before revealing an answer. Help the learner reach the conclusion themselves.',
+    'Answer the learner’s direct question first, then teach the idea clearly. Use a guiding question or small hint when it helps the learner reason, but do not withhold the explanation they asked for.',
   debug:
-    'Act as a debugging partner. Identify the likely root cause from the error and code, explain why it happens, and propose the smallest next diagnostic step. Do not rewrite the whole program.',
+    'Act as a debugging partner. Address the reported issue first, identify the likely root cause from the error and code, explain why it happens, and propose the smallest next diagnostic step. Do not rewrite the whole program.',
   explain:
-    'Explain the requested concept clearly and accurately, with a short analogy and one concrete example. Match the learner’s level and keep it concise.',
+    'Explain the requested concept clearly and accurately. Match the learner’s level and keep it concise; add an analogy or concrete example when useful.',
   quiz:
     'Run a quiz. Ask exactly ONE question at a time and stop. When the learner answers, say whether it is correct, explain briefly, then ask the next question. Never reveal the answer before the learner attempts it.',
   interview:
     'Run a realistic mock technical interview. Ask exactly ONE question at a time, wait for the answer, then give candid feedback and a follow-up question. Stay in interviewer role.',
   'project-help':
-    'Help the learner make progress on their current project task. Prefer hints, checklists and next actions over finished code. Keep advice specific to the project context provided.',
+    'Answer the learner’s project question directly and help them make progress on the current task. Prefer relevant hints, checklists or next actions over finished code. Use only project context that was provided.',
   'career-help':
-    'Give practical, honest career guidance (roles, skills, portfolio, applications, interviews). Do not promise outcomes and do not invent job listings or salaries.',
+    'Answer the learner’s career question directly with practical, honest guidance about roles, skills, portfolio, applications or interviews. Do not promise outcomes and do not invent job listings or salaries.',
 };
 
 export const MODE_LABELS: Record<MentorMode, string> = {

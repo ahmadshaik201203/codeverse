@@ -95,4 +95,56 @@ describe('AI mentor page', () => {
     // The retry must not duplicate the learner's message on screen.
     expect(screen.getAllByText('Explain closures.')).toHaveLength(1);
   });
+
+  it('sends the latest question with relevant prior turns and displays the new reply', async () => {
+    mockedApiFetch
+      .mockResolvedValueOnce({ reply: 'Provider response one.' })
+      .mockResolvedValueOnce({ reply: 'Provider response two.' });
+
+    render(<MentorPage />);
+    const message = screen.getByLabelText(/message the ai mentor/i);
+    const sendButton = screen.getByRole('button', { name: /send message to mentor/i });
+
+    await userEvent.type(message, 'Explain a JavaScript closure.');
+    await userEvent.click(sendButton);
+    expect(await screen.findByText('Provider response one.')).toBeTruthy();
+
+    await userEvent.type(message, 'How does the same idea work in Python?');
+    await userEvent.click(sendButton);
+    expect(await screen.findByText('Provider response two.')).toBeTruthy();
+
+    const [, options] = mockedApiFetch.mock.calls.filter(([endpoint]) => endpoint === '/mentor/ask')[1];
+    const body = JSON.parse(String(options?.body));
+    expect(body.userMessage).toBe('How does the same idea work in Python?');
+    expect(body.history).toEqual([
+      { role: 'user', content: 'Explain a JavaScript closure.' },
+      { role: 'mentor', content: 'Provider response one.' },
+    ]);
+  });
+
+  it('does not send an empty or whitespace-only question', async () => {
+    render(<MentorPage />);
+
+    const sendButton = screen.getByRole('button', { name: /send message to mentor/i });
+    expect((sendButton as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.type(screen.getByLabelText(/message the ai mentor/i), '   ');
+    expect((sendButton as HTMLButtonElement).disabled).toBe(true);
+    expect(askCalls()).toBe(0);
+  });
+
+  it('does not display malformed model replies as answers', async () => {
+    mockedApiFetch.mockResolvedValue({ reply: { text: 'not a string' } } as never);
+
+    render(<MentorPage />);
+    await userEvent.type(
+      screen.getByLabelText(/message the ai mentor/i),
+      'Explain how a database index helps.'
+    );
+    await userEvent.click(screen.getByRole('button', { name: /send message to mentor/i }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Explain how a database index helps.')).toBeTruthy();
+    expect(screen.queryByText('not a string')).toBeNull();
+  });
 });

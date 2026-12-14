@@ -24,6 +24,7 @@ import {
   type AiContent,
   type GenerateOptions,
 } from '../services/aiGateway';
+import { MENTOR_MODES, MODE_INSTRUCTIONS } from '../services/mentorModes';
 
 const DEFAULT_TEST_URI = 'mongodb://127.0.0.1:27017/codeverse_phase_b_test';
 const TEST_URI = process.env.TEST_MONGODB_URI?.trim() || DEFAULT_TEST_URI;
@@ -364,8 +365,106 @@ describe('Phase B API (mocked AI provider)', () => {
       const contents = capturedPrompt as AiContent[];
       assert.equal(contents.length, 3, 'two history turns plus the new message');
       assert.equal(contents[0].role, 'user');
+      assert.equal(contents[1].role, 'model');
       assert.equal(contents[2].role, 'user');
+      assert.equal(
+        contents[2].parts[0].text,
+        'Why does my effect loop?',
+        'the latest question must be the actual user turn, not marked as untrusted data'
+      );
       assert.match(capturedOptions?.systemInstruction ?? '', /Current mode: debug/);
+    });
+
+    it('sends unrelated latest questions independently without reusing a prior reply', async (t) => {
+      t.mock.method(aiGateway, 'isConfigured', () => true);
+
+      const prompts: AiContent[][] = [];
+      let generatedReplies = 0;
+      t.mock.method(
+        aiGateway,
+        'generateText',
+        async (prompt: string | AiContent[]) => {
+          assert.ok(Array.isArray(prompt));
+          prompts.push(prompt);
+          generatedReplies += 1;
+          return `Provider reply ${generatedReplies}`;
+        }
+      );
+
+      const questions = [
+        'How do I prevent SQL injection in a login form?',
+        'Why does a Python slice exclude its stop index?',
+      ];
+      const replies: string[] = [];
+
+      for (const userMessage of questions) {
+        const response = await api('/api/mentor/ask', {
+          method: 'POST',
+          token,
+          body: { userMessage, mode: 'explain' },
+        });
+        assert.equal(response.status, 200);
+        replies.push(response.body.reply as string);
+      }
+
+      assert.equal(generatedReplies, 2, 'each question should generate a fresh model request');
+      assert.notEqual(replies[0], replies[1], 'a prior model reply must not be reused');
+      assert.deepEqual(
+        prompts.map((contents) => contents.at(-1)?.parts[0].text),
+        questions
+      );
+    });
+
+    it('applies each of the seven selected mentor modes to the model request', async (t) => {
+      t.mock.method(aiGateway, 'isConfigured', () => true);
+
+      const capturedOptions: GenerateOptions[] = [];
+      t.mock.method(
+        aiGateway,
+        'generateText',
+        async (_prompt: string | AiContent[], options?: GenerateOptions) => {
+          capturedOptions.push(options ?? {});
+          return 'Model response';
+        }
+      );
+
+      for (const mode of MENTOR_MODES) {
+        const response = await api('/api/mentor/ask', {
+          method: 'POST',
+          token,
+          body: { userMessage: 'Help me with this topic.', mode },
+        });
+        assert.equal(response.status, 200, `${mode} mode should succeed`);
+        assert.equal(response.body.mode, mode);
+      }
+
+      assert.equal(capturedOptions.length, MENTOR_MODES.length);
+      for (const [index, mode] of MENTOR_MODES.entries()) {
+        assert.match(capturedOptions[index].systemInstruction ?? '', new RegExp(`Current mode: ${mode}`));
+        assert.ok(
+          capturedOptions[index].systemInstruction?.includes(MODE_INSTRUCTIONS[mode]),
+          `${mode} instructions should reach the model`
+        );
+      }
+    });
+
+    it('rejects empty questions before calling the model', async (t) => {
+      t.mock.method(aiGateway, 'isConfigured', () => true);
+      let providerCalls = 0;
+      t.mock.method(aiGateway, 'generateText', async () => {
+        providerCalls += 1;
+        return 'Model response';
+      });
+
+      const response = await api('/api/mentor/ask', {
+        method: 'POST',
+        token,
+        body: { userMessage: '   ' },
+      });
+
+      assert.equal(response.status, 422);
+      assert.equal(errorCode(response.body), 'VALIDATION_ERROR');
+      assert.equal(providerCalls, 0);
     });
 
     it('returns an honest 502 for an empty model reply', async (t) => {
