@@ -7,6 +7,7 @@ import { env } from '../config/env';
 import { checkPasswordStrength } from '../utils/securityUtils';
 import { verifyFirebaseIdToken } from '../services/firebaseIdToken';
 import { resolveFirebaseAccount, logProvisioning } from '../services/firebaseAccount';
+import { issueEmailOtp, verifyEmailOtp } from '../services/emailOtp';
 
 const generateToken = (user: IUser): string => {
   return jwt.sign(
@@ -14,6 +15,7 @@ const generateToken = (user: IUser): string => {
       id: String(user._id),
       email: user.email,
       role: normalizeRole(user.role),
+      version: user.authVersion ?? 0,
     },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn as SignOptions['expiresIn'] }
@@ -36,12 +38,23 @@ interface RegisterBody {
   preferredLanguage?: string;
 }
 
+export const isLegacyPasswordAuthEnabled = (production: boolean, configured: boolean): boolean =>
+  !production && configured;
+
+const requireLegacyPasswordAuth = (): void => {
+  if (!isLegacyPasswordAuthEnabled(env.isProduction, env.legacyPasswordAuth)) {
+    throw new AppError(404, 'AUTH_METHOD_DISABLED', 'Password API authentication is disabled.');
+  }
+};
+
 export const register = async (
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
   try {
+    requireLegacyPasswordAuth();
+
     const { fullName, email, password, college, department, year, preferredLanguage } =
       req.body as RegisterBody;
 
@@ -63,6 +76,7 @@ export const register = async (
       department,
       year,
       preferredLanguage: preferredLanguage || 'English',
+      emailVerified: true,
     });
 
     res.status(201).json({
@@ -77,6 +91,8 @@ export const register = async (
 
 export const login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    requireLegacyPasswordAuth();
+
     const { email, password } = req.body as { email: string; password: string };
 
     const user = await User.findOne({ email });
@@ -361,6 +377,65 @@ export const onboard = async (
       message: 'Onboarding completed successfully',
       user: updatedUser,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+const otpAccount = async (req: AuthRequest): Promise<IUser> => {
+  const { id, firebaseUid, firebaseEmail } = req.user ?? {};
+  if (!id || !firebaseUid || !firebaseEmail) {
+    throw new AppError(403, 'FIREBASE_ACCOUNT_REQUIRED', 'Sign in with the Firebase account being verified.');
+  }
+
+  const user = await User.findOne({ _id: id, firebaseUid });
+  if (!user || user.email.toLowerCase() !== firebaseEmail.toLowerCase()) {
+    throw new AppError(403, 'ACCOUNT_IDENTITY_MISMATCH', 'The signed in identity does not match this account.');
+  }
+  if (user.emailVerified !== false) {
+    throw new AppError(409, 'EMAIL_ALREADY_VERIFIED', 'This account email is already verified.');
+  }
+
+  return user;
+};
+
+/** Sends a code only to the email stored on the token's matching Firebase account. */
+export const emailOtpRequest = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const user = await otpAccount(req);
+    const retryAfterSeconds = await issueEmailOtp(user.email);
+    res.json({ message: 'A verification code has been sent.', retryAfterSeconds });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** Marks only the signed-in Firebase UID's stored account verified after a correct code. */
+export const emailOtpVerify = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { code } = req.body as { code: string };
+    const user = await otpAccount(req);
+    await verifyEmailOtp(user.email, code);
+
+    const verifiedUser = await User.findOneAndUpdate(
+      { _id: user._id, firebaseUid: req.user?.firebaseUid, email: user.email, emailVerified: false },
+      { $set: { emailVerified: true } },
+      { new: true, runValidators: true }
+    );
+    if (!verifiedUser) {
+      throw new AppError(409, 'ACCOUNT_IDENTITY_MISMATCH', 'The account changed during verification. Request a new code.');
+    }
+
+    res.json({ message: 'Email verified.', user: publicUser(verifiedUser), isNewUser: false });
   } catch (error) {
     next(error);
   }

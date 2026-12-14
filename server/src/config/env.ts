@@ -79,6 +79,10 @@ const readPort = (name: string, fallback: number): number => {
 
 const nodeEnv = readOptional('NODE_ENV', 'development');
 const isProduction = nodeEnv === 'production';
+const configuredLegacyPasswordAuth = readBool('LEGACY_PASSWORD_AUTH', !isProduction);
+if (isProduction && configuredLegacyPasswordAuth) {
+  problems.push('LEGACY_PASSWORD_AUTH cannot be enabled in production.');
+}
 
 const parseOrigins = (raw: string): string[] =>
   raw
@@ -135,6 +139,15 @@ export const env = {
   geminiApiKey: readOptional('GEMINI_API_KEY', ''),
   geminiModel: readOptional('GEMINI_MODEL', 'gemini-2.5-flash'),
   geminiTimeoutMs: readInt('GEMINI_TIMEOUT_MS', 45000, 1000),
+
+  /** Resend email OTP. Server-side only; never sent to the browser. */
+  resendApiKey: readOptional('RESEND_API_KEY', ''),
+  resendFromEmail: readOptional('RESEND_FROM_EMAIL', 'onboarding@resend.dev'),
+  otpTtlMinutes: readInt('EMAIL_OTP_TTL_MINUTES', 10),
+  otpMaxAttempts: readInt('EMAIL_OTP_MAX_ATTEMPTS', 5),
+  otpCooldownSeconds: readInt('EMAIL_OTP_COOLDOWN_SECONDS', 60),
+  /** Password register/login are dev/test tooling; off by default in production. */
+  legacyPasswordAuth: !isProduction && configuredLegacyPasswordAuth,
 
   firebaseProjectId: readOptional('FIREBASE_PROJECT_ID', ''),
   /**

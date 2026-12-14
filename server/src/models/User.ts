@@ -22,7 +22,11 @@ export interface IUser extends Document {
   email: string;
   password?: string;
   authProvider?: 'local' | 'google' | 'phone';
+  /** Only an explicit false means unverified; legacy accounts without the field count as verified. */
+  emailVerified?: boolean;
   firebaseUid?: string;
+  /** Incremented when legacy credentials are retired to invalidate old app JWTs. */
+  authVersion: number;
   role: UserRole;
   avatarUrl?: string;
   college: string;
@@ -56,6 +60,9 @@ const UserSchema = new Schema<IUser>(
     authProvider: { type: String, enum: ['local', 'google', 'phone'], default: 'local' },
     // Set only after a provider ID token has been verified server-side.
     firebaseUid: { type: String, unique: true, sparse: true, index: true },
+    // No schema default: missing means a legacy account, which stays usable.
+    emailVerified: { type: Boolean },
+    authVersion: { type: Number, default: 0 },
     role: {
       type: String,
       enum: ['student', 'faculty', 'admin'],

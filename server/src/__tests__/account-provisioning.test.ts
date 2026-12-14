@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import mongoose from 'mongoose';
 import { createApp } from '../app';
 import { User } from '../models/User';
+import { migrateLegacyEmailVerification } from '../config/db';
 import { resetRateLimits } from '../middleware/rateLimit';
 import { resolveFirebaseAccount } from '../services/firebaseAccount';
 import type { VerifiedFirebaseUser } from '../services/firebaseIdToken';
@@ -115,6 +116,7 @@ describe('Firebase account provisioning', () => {
     assert.equal(user.firebaseUid, 'pw-new');
     assert.equal(user.role, 'student');
     assert.equal(user.authProvider, 'local');
+    assert.equal(user.emailVerified, false);
     assert.equal(user.preferredLanguage, 'English');
     assert.equal(user.onboarded, false);
     assert.equal(user.password ?? '', '');
@@ -156,6 +158,7 @@ describe('Firebase account provisioning', () => {
     assert.equal(result.created, true);
     assert.equal(result.user.role, 'student');
     assert.equal(result.user.authProvider, 'google');
+    assert.equal(result.user.emailVerified, true);
     assert.equal(result.user.fullName, 'Ada Lovelace');
     assert.equal(await countUsers(), 1);
   });
@@ -205,6 +208,8 @@ describe('Firebase account provisioning', () => {
     assert.equal(result.user.fullName, 'Existing Student');
     assert.equal(result.user.college, 'Existing College');
     assert.equal(result.user.careerGoal, 'Backend engineer');
+    assert.equal(result.user.password ?? '', '');
+    assert.equal(result.user.authVersion, 1);
     assert.equal(await countUsers(), 1);
   });
 
@@ -264,6 +269,46 @@ describe('Firebase account provisioning', () => {
     assert.equal(await countUsers(), 1);
   });
 
+  it('updates a linked account email only from the same verified Firebase UID', async () => {
+    const account = await User.create({
+      fullName: 'Linked User',
+      email: 'old-address@codeverse.test',
+      firebaseUid: 'email-change-uid',
+      emailVerified: true,
+      college: 'Preserved College',
+    });
+
+    await assert.rejects(
+      () =>
+        resolveFirebaseAccount(
+          identity({
+            uid: 'email-change-uid',
+            email: 'new-address@codeverse.test',
+            emailVerified: false,
+          })
+        ),
+      (error: unknown) => {
+        const shaped = error as { status?: number; code?: string };
+        assert.equal(shaped.status, 409);
+        assert.equal(shaped.code, 'FIREBASE_EMAIL_MISMATCH');
+        return true;
+      }
+    );
+    assert.equal((await User.findById(account._id))?.email, 'old-address@codeverse.test');
+
+    const updated = await resolveFirebaseAccount(
+      identity({
+        uid: 'email-change-uid',
+        email: 'new-address@codeverse.test',
+        emailVerified: true,
+      })
+    );
+
+    assert.equal(updated.user.email, 'new-address@codeverse.test');
+    assert.equal(updated.user.college, 'Preserved College');
+    assert.equal(await User.countDocuments(), 1);
+  });
+
   it('is idempotent for repeated requests', async () => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       await resolveFirebaseAccount(
@@ -287,6 +332,22 @@ describe('Firebase account provisioning', () => {
 
     const ids = new Set(results.map((result) => String(result.user._id)));
     assert.equal(ids.size, 1, 'every concurrent caller must receive the same account');
+  });
+
+  it('backfills only accounts that predate the explicit verification field', async () => {
+    const legacy = await User.create({
+      fullName: 'Legacy Student',
+      email: 'legacy-migration@codeverse.test',
+      preferredLanguage: 'English',
+    });
+    const unverified = await resolveFirebaseAccount(
+      identity({ uid: 'new-unverified', email: 'new-unverified@codeverse.test' })
+    );
+
+    assert.equal(legacy.emailVerified, undefined);
+    assert.equal(await migrateLegacyEmailVerification(), 1);
+    assert.equal((await User.findById(legacy._id))?.emailVerified, true);
+    assert.equal((await User.findById(unverified.user._id))?.emailVerified, false);
   });
 
   it('ignores any role or progress supplied alongside the identity', async () => {

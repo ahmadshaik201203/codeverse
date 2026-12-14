@@ -3,7 +3,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { getFirebaseAuth } from '@/lib/firebase';
-import { ApiError, apiFetch, createFirebaseSession, setAuthTokenProvider } from '@/lib/api';
+import {
+  ApiError,
+  apiFetch,
+  createFirebaseSession,
+  setAuthTokenProvider,
+} from '@/lib/api';
 
 export type UserRole = 'student' | 'faculty' | 'admin';
 
@@ -11,6 +16,7 @@ export interface User {
   _id: string;
   fullName: string;
   email: string;
+  emailVerified: boolean;
   college: string;
   department: string;
   year: string;
@@ -32,6 +38,7 @@ interface AuthContextType {
   authError: string;
   logout: () => Promise<void>;
   updateUser: (user: User) => void;
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -51,6 +58,7 @@ const SESSION_FLAG_PREFIX = 'cv:session:';
 
 interface CachedSession {
   role?: UserRole;
+  emailVerified?: boolean;
 }
 
 const readCachedSession = (uid: string): CachedSession | null => {
@@ -103,6 +111,7 @@ const toAppUser = (
     fullName:
       text('fullName', firebaseUser.displayName?.trim() || firebaseUser.email?.split('@')[0] || 'Engineer'),
     email: text('email', firebaseUser.email ?? ''),
+    emailVerified: serverUser.emailVerified !== false,
     college: text('college'),
     department: text('department'),
     year: text('year'),
@@ -193,13 +202,41 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         // spending a request (and a rate-limit slot) on every navigation.
         const cached = readCachedSession(firebaseUser.uid);
         if (cached) {
-          const response = await apiFetch<{ user: Record<string, unknown> }>('/auth/me');
-          if (cancelled) return;
-          setUser(toAppUser(firebaseUser, response.user ?? {}, toRole(cached.role)));
-          setToken(idToken);
-          setAuthError('');
-          setLoading(false);
-          return;
+          try {
+            const response = await apiFetch<{ user: Record<string, unknown> }>('/auth/me');
+            if (cancelled) return;
+
+            const appUser = toAppUser(firebaseUser, response.user ?? {}, toRole(cached.role));
+            writeCachedSession(firebaseUser.uid, {
+              role: appUser.role,
+              emailVerified: appUser.emailVerified,
+            });
+            setUser(appUser);
+            setToken(idToken);
+            setAuthError('');
+            setLoading(false);
+            return;
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.code !== 'EMAIL_VERIFICATION_REQUIRED') {
+              throw error;
+            }
+
+            if (cancelled) return;
+            const unverifiedUser = toAppUser(
+              firebaseUser,
+              { emailVerified: false },
+              toRole(cached.role)
+            );
+            writeCachedSession(firebaseUser.uid, {
+              role: unverifiedUser.role,
+              emailVerified: false,
+            });
+            setUser(unverifiedUser);
+            setToken(idToken);
+            setAuthError('');
+            setLoading(false);
+            return;
+          }
         }
 
         // The API provisions (or links) the MongoDB account idempotently. A
@@ -209,9 +246,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         const serverUser = session.user ?? {};
         const role = toRole(serverUser.role);
-        writeCachedSession(firebaseUser.uid, { role });
+        const appUser = toAppUser(firebaseUser, serverUser, role);
+        writeCachedSession(firebaseUser.uid, {
+          role,
+          emailVerified: appUser.emailVerified,
+        });
 
-        setUser(toAppUser(firebaseUser, serverUser, role));
+        setUser(appUser);
         setToken(idToken);
         setAuthError('');
         setLoading(false);
@@ -257,10 +298,39 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const updateUser = (updatedUser: User) => {
     setUser(updatedUser);
+    const firebaseUser = getFirebaseAuth().currentUser;
+    if (firebaseUser) {
+      writeCachedSession(firebaseUser.uid, {
+        role: updatedUser.role,
+        emailVerified: updatedUser.emailVerified,
+      });
+    }
+  };
+
+  const refreshSession = async (): Promise<void> => {
+    const firebaseUser = getFirebaseAuth().currentUser;
+    if (!firebaseUser) {
+      throw new ApiError('Sign in again to continue.', 401, 'UNAUTHORIZED');
+    }
+
+    const idToken = await firebaseUser.getIdToken();
+    const session = await createFirebaseSession(idToken);
+    const role = toRole(session.user.role);
+    const appUser = toAppUser(firebaseUser, session.user, role);
+
+    writeCachedSession(firebaseUser.uid, {
+      role,
+      emailVerified: appUser.emailVerified,
+    });
+    setUser(appUser);
+    setToken(idToken);
+    setAuthError('');
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, authError, logout, updateUser }}>
+    <AuthContext.Provider
+      value={{ user, token, loading, authError, logout, updateUser, refreshSession }}
+    >
       {children}
     </AuthContext.Provider>
   );

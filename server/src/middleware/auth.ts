@@ -12,6 +12,8 @@ export interface AuthUser {
   id: string;
   email: string;
   role: UserRole;
+  firebaseUid?: string;
+  firebaseEmail?: string;
 }
 
 export interface AuthRequest extends Request {
@@ -22,6 +24,7 @@ interface TokenPayload extends jwt.JwtPayload {
   id?: unknown;
   email?: unknown;
   role?: unknown;
+  version?: unknown;
 }
 
 const ROLES: readonly UserRole[] = ['student', 'faculty', 'admin'];
@@ -33,6 +36,20 @@ export const normalizeRole = (value: unknown): UserRole =>
 
 const unauthorized = (res: Response, requestId: string, code: string, message: string): void => {
   res.status(401).json({ error: { code, message }, requestId });
+};
+
+const isEmailOtpEndpoint = (req: AuthRequest): boolean =>
+  req.baseUrl === '/api/auth' &&
+  (req.path === '/email-otp/request' || req.path === '/email-otp/verify');
+
+const emailVerificationRequired = (res: Response, requestId: string): void => {
+  res.status(403).json({
+    error: {
+      code: 'EMAIL_VERIFICATION_REQUIRED',
+      message: 'Verify your email address before using CodeVerse.',
+    },
+    requestId,
+  });
 };
 
 /**
@@ -60,7 +77,14 @@ const authenticateFirebaseToken = async (
       id: String(account.user._id),
       email: typeof account.user.email === 'string' ? account.user.email : '',
       role: normalizeRole((account.user as { role?: unknown }).role),
+      firebaseUid: verified.uid,
+      ...(verified.email ? { firebaseEmail: verified.email } : {}),
     };
+
+    if (account.user.emailVerified === false && !isEmailOtpEndpoint(req)) {
+      emailVerificationRequired(res, req.id);
+      return;
+    }
 
     next();
   } catch (error) {
@@ -110,28 +134,54 @@ export const authenticate = async (
     return;
   }
 
+  let decoded: TokenPayload;
   try {
-    const decoded = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as TokenPayload;
-
-    if (!decoded || typeof decoded.id !== 'string' || decoded.id.length === 0) {
-      unauthorized(res, req.id, 'INVALID_TOKEN', 'Invalid token. Authorization failed.');
-      return;
-    }
-
-    req.user = {
-      id: decoded.id,
-      email: typeof decoded.email === 'string' ? decoded.email : '',
-      // Role in the token is advisory only; requireRole re-checks the database.
-      role: normalizeRole(decoded.role),
-    };
-
-    next();
+    decoded = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as TokenPayload;
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
       unauthorized(res, req.id, 'TOKEN_EXPIRED', 'Token expired. Please login again.');
       return;
     }
     unauthorized(res, req.id, 'INVALID_TOKEN', 'Invalid token. Authorization failed.');
+    return;
+  }
+
+  if (!decoded || typeof decoded.id !== 'string' || decoded.id.length === 0) {
+    unauthorized(res, req.id, 'INVALID_TOKEN', 'Invalid token. Authorization failed.');
+    return;
+  }
+
+  try {
+    const user = await User.findById(decoded.id)
+      .select('email role emailVerified authVersion')
+      .lean();
+    if (!user) {
+      unauthorized(res, req.id, 'UNAUTHORIZED', 'Account no longer exists.');
+      return;
+    }
+
+    const authVersion = (user as { authVersion?: number }).authVersion ?? 0;
+    const tokenVersion = typeof decoded.version === 'number' ? decoded.version : 0;
+    if (tokenVersion !== authVersion) {
+      unauthorized(res, req.id, 'INVALID_TOKEN', 'Invalid token. Authorization failed.');
+      return;
+    }
+
+    if (user.emailVerified === false && !isEmailOtpEndpoint(req)) {
+      emailVerificationRequired(res, req.id);
+      return;
+    }
+
+    req.user = {
+      id: decoded.id,
+      email: typeof user.email === 'string' ? user.email : '',
+      // Role in the token is advisory only; requireRole re-checks the database.
+      role: normalizeRole((user as { role?: unknown }).role),
+    };
+
+    next();
+  } catch (error) {
+    next(error);
   }
 };
 

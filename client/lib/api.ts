@@ -22,22 +22,22 @@ export const setAuthTokenProvider = (provider: AuthTokenProvider | null): void =
 };
 
 /**
- * Prefers a legacy application JWT if one is stored, then falls back to the
- * current Firebase ID token. The backend verifies whichever one it receives.
+ * Prefers the current Firebase ID token when Firebase has an active session,
+ * then falls back to a legacy application JWT for development compatibility.
  */
 const resolveAuthToken = async (): Promise<string | null> => {
   if (typeof window === 'undefined') return null;
 
-  const stored = localStorage.getItem('token');
-  if (stored) return stored;
-
-  if (!authTokenProvider) return null;
-
-  try {
-    return await authTokenProvider();
-  } catch {
-    return null;
+  if (authTokenProvider) {
+    try {
+      const current = await authTokenProvider();
+      if (current) return current;
+    } catch {
+      // Fall back to an application token only if Firebase has no active session.
+    }
   }
+
+  return localStorage.getItem('token');
 };
 
 const trimTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
@@ -107,6 +107,26 @@ export const createFirebaseSession = async (idToken: string): Promise<FirebaseSe
     body: JSON.stringify({ idToken }),
   });
 
+export interface EmailOtpRequest {
+  message: string;
+  retryAfterSeconds: number;
+}
+
+export const requestEmailOtp = (): Promise<EmailOtpRequest> =>
+  apiFetch<EmailOtpRequest>('/auth/email-otp/request', { method: 'POST' });
+
+export interface EmailOtpVerification {
+  message: string;
+  user: Record<string, unknown>;
+  isNewUser: false;
+}
+
+export const verifyEmailOtp = (code: string): Promise<EmailOtpVerification> =>
+  apiFetch<EmailOtpVerification>('/auth/email-otp/verify', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+
 export interface ApiErrorBody {
   error?: { code?: string; message?: string; details?: unknown };
   message?: string;
@@ -118,13 +138,21 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly code: string;
   public readonly requestId?: string;
+  public readonly details?: unknown;
 
-  constructor(message: string, status: number, code: string, requestId?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    requestId?: string,
+    details?: unknown
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.details = details;
   }
 }
 
@@ -184,7 +212,8 @@ export const apiFetch = async <T = Record<string, any>>(
       extractMessage(data, response.status),
       response.status,
       data?.error?.code ?? 'REQUEST_FAILED',
-      data?.requestId
+      data?.requestId,
+      data?.error?.details
     );
   }
 

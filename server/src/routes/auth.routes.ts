@@ -7,8 +7,10 @@ import {
   googleAuth,
   firebaseSession,
   updateProfile,
+  emailOtpRequest,
+  emailOtpVerify,
 } from '../controllers/auth.controller';
-import { authenticate } from '../middleware/auth';
+import { authenticate, type AuthRequest } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
 import { validateBody } from '../middleware/validate';
 import { env } from '../config/env';
@@ -35,7 +37,7 @@ const authIpLimiter = rateLimit({
   message: 'Too many authentication attempts from this address. Please try again later.',
 });
 
-/** Per IP + email ceiling: the actual brute-force guard. */
+/** Per IP + account ceiling: the actual brute-force guard. */
 const credentialLimiter = rateLimit({
   windowMs: env.authRateLimitWindowMs,
   max: env.authRateLimitMaxAttempts,
@@ -43,7 +45,8 @@ const credentialLimiter = rateLimit({
   key: (req) => {
     const body = (req.body ?? {}) as { email?: unknown };
     const email = typeof body.email === 'string' ? body.email.toLowerCase().slice(0, 160) : 'anonymous';
-    return `${req.ip ?? 'unknown'}|${email}`;
+    const userId = (req as AuthRequest).user?.firebaseUid ?? (req as AuthRequest).user?.id;
+    return `${req.ip ?? 'unknown'}|${userId ?? email}`;
   },
   message: 'Too many attempts for this account. Please wait and try again.',
 });
@@ -101,6 +104,27 @@ router.post(
     idToken: { type: 'string', required: true, min: 20, max: 4096 },
   }),
   firebaseSession
+);
+
+/** Email one-time code. Requests and verifications are rate limited per IP and per address. */
+router.post(
+  '/email-otp/request',
+  authIpLimiter,
+  authenticate,
+  credentialLimiter,
+  emailOtpRequest
+);
+
+router.post(
+  '/email-otp/verify',
+  authIpLimiter,
+  credentialLimiter,
+  validateBody({
+    code: { type: 'string', required: true, min: 6, max: 6 },
+  }),
+  authenticate,
+  credentialLimiter,
+  emailOtpVerify
 );
 
 router.get('/me', authenticate, getMe);

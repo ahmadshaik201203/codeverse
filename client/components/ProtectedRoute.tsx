@@ -18,6 +18,8 @@ export default function ProtectedRoute({ children, requireOnboarded = false }: P
     if (!loading) {
       if (!user) {
         router.push('/login');
+      } else if (user.emailVerified === false) {
+        router.replace('/verify-email');
       } else if (requireOnboarded && !user.onboarded) {
         router.push('/onboarding');
       }
@@ -39,7 +41,7 @@ export default function ProtectedRoute({ children, requireOnboarded = false }: P
     );
   }
 
-  if (!user) {
+  if (!user || user.emailVerified === false) {
     return null;
   }
 

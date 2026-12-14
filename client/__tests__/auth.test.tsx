@@ -15,7 +15,7 @@ const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
 // Mutable auth state so a test can simulate the provider finishing
 // provisioning (which is what triggers the redirect) or reporting a failure.
 const authState = vi.hoisted(() => ({
-  user: null as null | { email: string },
+  user: null as null | { email: string; emailVerified: boolean },
   authError: '',
 }));
 
@@ -105,7 +105,7 @@ describe('Login page', () => {
 
     // The provider reports the authenticated user, which is when the redirect
     // is allowed.
-    authState.user = { email: 'student@codeverse.test' };
+    authState.user = { email: 'student@codeverse.test', emailVerified: true };
     view.rerender(<LoginPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
@@ -159,7 +159,7 @@ describe('Login page', () => {
     await waitFor(() => expect(mockedPopup).toHaveBeenCalledTimes(1));
     expect(replace).not.toHaveBeenCalled();
 
-    authState.user = { email: 'google@codeverse.test' };
+    authState.user = { email: 'google@codeverse.test', emailVerified: true };
     view.rerender(<LoginPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
@@ -224,10 +224,22 @@ describe('Register page', () => {
     );
     expect(replace).not.toHaveBeenCalled();
 
-    authState.user = { email: 'new@codeverse.test' };
+    authState.user = { email: 'new@codeverse.test', emailVerified: true };
     view.rerender(<RegisterPage />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+  });
+
+  it('sends an unverified signup to email verification instead of the dashboard', async () => {
+    mockedSignUp.mockResolvedValue({ user: { uid: 'uid-unverified' } } as never);
+
+    const view = render(<RegisterPage />);
+    await fillSignUp('waiting@codeverse.test', 'PhaseB#Strong2026');
+
+    authState.user = { email: 'waiting@codeverse.test', emailVerified: false };
+    view.rerender(<RegisterPage />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/verify-email'));
   });
 
   it('shows the required message when the email already exists', async () => {

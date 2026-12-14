@@ -44,7 +44,7 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (user) router.replace('/dashboard');
+    if (user) router.replace(user.emailVerified ? '/dashboard' : '/verify-email');
   }, [user, router]);
 
   // Stay busy until provisioning succeeds (redirect) or reports an error.

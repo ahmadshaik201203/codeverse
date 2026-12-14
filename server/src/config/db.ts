@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import dns from 'dns';
 import { env } from './env';
+import { User } from '../models/User';
 
 export type DbStatus = 'disconnected' | 'connected' | 'connecting' | 'disconnecting' | 'unknown';
 
@@ -17,6 +18,15 @@ const STATUS_MAP: Record<number, DbStatus> = {
  * unreachable Atlas cluster must never look like a healthy server.
  */
 const DEV_FALLBACK_URI = 'mongodb://127.0.0.1:27017/codeverse';
+
+/** Backfills accounts predating explicit email verification as verified. */
+export const migrateLegacyEmailVerification = async (): Promise<number> => {
+  const migration = await User.updateMany(
+    { emailVerified: { $exists: false } },
+    { $set: { emailVerified: true } }
+  );
+  return migration.modifiedCount;
+};
 
 /**
  * Connects to MongoDB. Throws on failure so the entrypoint can exit instead of
@@ -48,6 +58,11 @@ export const connectDB = async (): Promise<void> => {
         `${DEV_FALLBACK_URI} instead of the configured database.`
     );
     await mongoose.connect(DEV_FALLBACK_URI, options);
+  }
+
+  const migratedAccounts = await migrateLegacyEmailVerification();
+  if (migratedAccounts > 0) {
+    console.info(`[Database] Marked ${migratedAccounts} legacy accounts as verified.`);
   }
 
   console.log(`[Database] MongoDB connection established (database "${getDbName()}").`);

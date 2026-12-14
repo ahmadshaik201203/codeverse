@@ -73,6 +73,7 @@ describe('project workspace', () => {
         _id: 'student-1',
         fullName: 'Test Student',
         email: 'student@example.test',
+        emailVerified: true,
         college: '',
         department: '',
         year: '',
@@ -85,6 +86,7 @@ describe('project workspace', () => {
       authError: '',
       logout: vi.fn(async () => {}),
       updateUser: vi.fn(),
+      refreshSession: vi.fn(),
     });
     Element.prototype.scrollIntoView = vi.fn();
   });
@@ -97,6 +99,7 @@ describe('project workspace', () => {
       authError: '',
       logout: vi.fn(async () => {}),
       updateUser: vi.fn(),
+      refreshSession: vi.fn(),
     });
 
     render(<ProjectWorkspacePage />);
@@ -114,6 +117,7 @@ describe('project workspace', () => {
       authError: '',
       logout: vi.fn(async () => {}),
       updateUser: vi.fn(),
+      refreshSession: vi.fn(),
     });
 
     render(<ProjectWorkspacePage />);

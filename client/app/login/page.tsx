@@ -96,7 +96,7 @@ export default function LoginPage() {
 
   // Already signed in (or the session was restored): go to the dashboard.
   useEffect(() => {
-    if (user) router.replace('/dashboard');
+    if (user) router.replace(user.emailVerified ? '/dashboard' : '/verify-email');
   }, [user, router]);
 
   // Keep the form busy until provisioning has either succeeded (user set, which

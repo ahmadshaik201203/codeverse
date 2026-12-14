@@ -50,6 +50,7 @@ function Probe() {
       <span data-testid="loading">{String(loading)}</span>
       <span data-testid="token">{token ?? 'none'}</span>
       <span data-testid="email">{user?.email ?? 'none'}</span>
+      <span data-testid="verified">{user ? String(user.emailVerified) : 'none'}</span>
       <span data-testid="name">{user?.fullName ?? 'none'}</span>
       <span data-testid="role">{user?.role ?? 'none'}</span>
       <span data-testid="college">{user?.college ?? 'none'}</span>
@@ -161,7 +162,10 @@ describe('AuthProvider', () => {
       expect(screen.getByTestId('email').textContent).toBe('student@codeverse.test')
     );
     expect(mockedSession).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(localStorage.getItem('cv:session:uid-1') ?? '{}')).toEqual({ role: 'faculty' });
+    expect(JSON.parse(localStorage.getItem('cv:session:uid-1') ?? '{}')).toEqual({
+      role: 'faculty',
+      emailVerified: true,
+    });
   });
 
   it('does not re-provision on a later load of the same account', async () => {
@@ -212,6 +216,26 @@ describe('AuthProvider', () => {
     expect(screen.getByTestId('email').textContent).toBe('none');
     // A 429 says nothing about the identity: do not destroy the session.
     expect(mockedSignOut).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unverified Firebase account signed in only for the verification flow', async () => {
+    mockedSession.mockResolvedValue({
+      user: { role: 'student', emailVerified: false },
+      isNewUser: true,
+    });
+
+    renderProvider();
+
+    await act(async () => {
+      emitAuthState?.(createFirebaseUser());
+    });
+
+    await waitFor(() => expect(screen.getByTestId('verified').textContent).toBe('false'));
+    expect(screen.getByTestId('email').textContent).toBe('student@codeverse.test');
+    expect(screen.getByTestId('token').textContent).toBe('firebase-id-token');
+    expect(JSON.parse(localStorage.getItem('cv:session:uid-1') ?? '{}')).toMatchObject({
+      emailVerified: false,
+    });
   });
 
   it('signs out of Firebase and clears the session', async () => {
